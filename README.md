@@ -1,4 +1,4 @@
-# Scholium
+<img width="1910" height="1022" alt="image" src="https://github.com/user-attachments/assets/30a6c978-c39d-4825-a590-a186001d79ed" /># Scholium
 
 Scholium is an offline-first desktop ebook library and reader for Windows and Linux,
 built with Electron.
@@ -23,6 +23,39 @@ built with Electron.
 
 - Node.js 20+
 - npm 10+
+
+---
+### Homepage:
+
+<img width="1910" height="1022" alt="image" src="https://github.com/user-attachments/assets/f4aab127-9f75-4220-966e-88c8961efccd" />
+
+### Custom Backgrounds:
+
+<img width="1910" height="1022" alt="image" src="https://github.com/user-attachments/assets/320ef30e-a379-4308-9ed7-1a693176f63b" />
+
+### Settings Page
+
+<img width="1910" height="1022" alt="image" src="https://github.com/user-attachments/assets/97c8a979-6d77-40de-988b-cdf016d784eb" />
+
+### Stats
+
+<img width="1910" height="1022" alt="image" src="https://github.com/user-attachments/assets/a823d190-f3fb-491e-b767-6f8616563803" />
+
+---
+### The app comes in as many as 13 themes including:
+1.	Light	
+2.  Dark	
+3.	Sepia	
+4.	Dracula
+5.	Catppuccin
+6.	Nord	
+7.	Gruvbox	
+8.	Everforest
+9.	Solarized
+10.	Tokyo Night
+11.	Rose Pine
+12.	One Dark
+13.	Monokai
 
 ## Installation and commencing
 
