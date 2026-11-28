@@ -1,4 +1,4 @@
-<img width="1910" height="1022" alt="image" src="https://github.com/user-attachments/assets/30a6c978-c39d-4825-a590-a186001d79ed" /># Scholium
+# Scholium
 
 Scholium is an offline-first desktop ebook library and reader for Windows and Linux,
 built with Electron.
