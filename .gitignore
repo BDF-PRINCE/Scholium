@@ -1,0 +1,18 @@
+node_modules/
+dist/
+un-needed/
+out/
+*.bak
+*.part
+.DS_Store
+*.log
+*.tmp
+userData/
+library/
+scholium.db*
+books for whatever reason im storing here/
+.env
+coverage/
+test-results/
+playwright-report/
+.eslintcache

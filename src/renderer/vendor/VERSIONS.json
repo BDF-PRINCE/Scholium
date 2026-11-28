@@ -1,0 +1,10 @@
+{
+  "generatedAt": "2026-11-27T09:40:27.135Z",
+  "versions": {
+    "pdfjs-dist": "4.10.38",
+    "jszip": "3.10.2",
+    "epubjs": "0.3.93",
+    "mammoth": "1.13.0",
+    "dompurify": "3.5.0"
+  }
+}
