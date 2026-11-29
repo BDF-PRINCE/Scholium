@@ -1,7 +1,7 @@
 /* Library pages: home, shelves, quotes, notes, highlights and book cards. */
 import { ipc } from './ipc.js';
 import { escapeHTML, sanitizeAppHtml } from './safe-html.js';
-import { showToast, showModal } from './ui.js';
+import { showToast, showModal, snapshotBodyMenus, reapDetachedMenus } from './ui.js';
 import { appState } from './state.js';
 import { bookDisplayTitle, openRenameDialog, openBookInfoDialog } from './bookinfo-dialogs.js';
 import { getRendition } from './reader/epub.js';
@@ -205,6 +205,8 @@ function createBookCard(book, _size = 'normal') {
   `);
   card.appendChild(menu);
   document.body.appendChild(dropdown);
+  // Lets navigateTo / the search re-render remove this menu once the card is gone.
+  /** @type {any} */ (dropdown)._owner = card;
   setupMenuA11y(menu, dropdown);
 
   // Helper: show dropdown at a fixed position (for right-click menus)
@@ -678,6 +680,8 @@ async function openNotesLocation(bookId, ann) {
   const view = getRendition();
   if (cfi && view && typeof view.display === 'function') {
     try {
+      // The jump itself must not become the book's resume point.
+      appState.suppressLocationSaveUntil = Date.now() + 1500;
       await view.display(cfi);
     } catch (e) {
       /* fall through to the in-page lookup */
@@ -774,18 +778,34 @@ async function renderAllBooks(container) {
   appState.allBooks.forEach((book) => grid.appendChild(createBookCard(book)));
   container.appendChild(grid);
 
-  // Debounced search via IPC
+  // Debounced search via IPC. The grid on screen changes with every search, so
+  // the one to replace is tracked here: replacing the original element again
+  // did nothing once it was detached, which froze results after the first query.
+  let currentGrid = grid;
+  let searchSeq = 0;
   document.getElementById('searchInput').addEventListener('input', (e) => {
     clearTimeout(searchTimeout);
     searchTimeout = setTimeout(async () => {
+      const seq = ++searchSeq;
       const query = /** @type {HTMLInputElement} */ (e.target).value.trim();
-      const filtered = query ? await ipc.dbGetBooksQuery(query) : appState.allBooks;
+      const rows = query ? await ipc.dbGetBooksQuery(query) : appState.allBooks;
+      // A slower, older query must not overwrite a newer one; nor may a search
+      // that finishes after the user left the page.
+      if (seq !== searchSeq || !currentGrid.isConnected) return;
+      // Show the cached book objects where they exist, so reading from a search
+      // result updates the same object the rest of the library shows.
+      const cached = new Map(appState.allBooks.map((b) => [b.id, b]));
+      const filtered = rows.map((row) => cached.get(row.id) || row);
 
+      const menus = snapshotBodyMenus();
       const newGrid = document.createElement('div');
       newGrid.className = 'books-grid';
+      newGrid.id = 'allBooksGrid';
       filtered.forEach((book) => newGrid.appendChild(createBookCard(book)));
 
-      grid.replaceWith(newGrid);
+      currentGrid.replaceWith(newGrid);
+      currentGrid = newGrid;
+      reapDetachedMenus(menus);
     }, 200);
   });
 }

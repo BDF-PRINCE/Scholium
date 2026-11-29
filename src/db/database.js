@@ -159,6 +159,13 @@ function getDbFilePath() {
   return dbPath;
 }
 
+/** Bytes of the live database as a SQLite file, taken now (backup export). */
+function exportBytes() {
+  if (!db) throw new Error('Database not initialised');
+  const bytes = db.export();
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+}
+
 // Backup restore: swap the live DB for an imported one, then re-apply migrations
 // (old backups may predate newer columns) and persist.
 function restoreDatabase(buffer) {
@@ -911,7 +918,8 @@ function writeExtractedResult(bookId, extraction = {}) {
             ? String(raw.description).slice(0, DESCRIPTION_DB_CAP)
             : null,
           drm: raw.drm === true ? true : null,
-          format: raw.format || null
+          format: raw.format || null,
+          pageCount: Number.isInteger(raw.pageCount) && raw.pageCount > 0 ? raw.pageCount : null
         }),
         EXTRACTOR_VERSION,
         status,
@@ -1324,14 +1332,13 @@ function updateBook(id, updates) {
   return run(`UPDATE books SET ${fields.join(', ')} WHERE id = ?`, values) > 0;
 }
 
-/* Used by the file-read IPC allowlist: a path is readable when the library
- * itself recorded it at import time. */
+/* Used by the file-read IPC allowlist: a path is readable when it is a book's
+ * recorded file. original_path (where the user imported it from) is not: the
+ * readers only ever open the library copy, and that file may since have been
+ * replaced by something else. */
 function isKnownBookPath(filePath) {
   if (typeof filePath !== 'string' || !filePath) return false;
-  return !!getOne('SELECT 1 AS ok FROM books WHERE path = ? OR original_path = ? LIMIT 1', [
-    filePath,
-    filePath
-  ]);
+  return !!getOne('SELECT 1 AS ok FROM books WHERE path = ? LIMIT 1', [filePath]);
 }
 
 function deleteBook(id) {
@@ -1407,10 +1414,14 @@ function pruneOperationalData(options = {}) {
 }
 
 // ===== Shelfs =====
+/* Returns the id of the shelf with this name: the new one, or the existing one
+ * when the name is taken (names are UNIQUE, so the insert is then ignored and
+ * the freshly generated id would point at nothing). */
 function addShelf(name) {
-  const id = 'shelf_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+  const id = 'shelf_' + Date.now() + '_' + Math.random().toString(36).slice(2, 11);
   run('INSERT OR IGNORE INTO shelfs (id, name) VALUES (?, ?)', [id, name]);
-  return id;
+  const row = getOne('SELECT id FROM shelfs WHERE name = ?', [name]);
+  return row ? row.id : id;
 }
 
 function getShelfs() {
@@ -1526,8 +1537,15 @@ function deleteAnnotation(id) {
 
 // ===== Stats =====
 // ===== Reading sessions =====
-// Upsert seconds into today's local-time bucket for a book (or the 'unknown' sentinel)
+// Record `seconds` of reading: they go into today's local-time bucket for the
+// book (or the 'unknown' sentinel) AND onto the book's total_time_spent, in one
+// transaction. One call per slice of reading keeps the Stats chart and the
+// per-book totals counting the same seconds exactly once, and a crash loses at
+// most the slice since the last call.
 function upsertReadingSession(bookId, seconds, day) {
+  const secs = Math.floor(Number(seconds));
+  if (!Number.isFinite(secs) || secs <= 0) return false;
+  const amount = Math.min(secs, 24 * 60 * 60);
   const d = day ? new Date(day) : new Date();
   const key =
     d.getFullYear() +
@@ -1535,11 +1553,20 @@ function upsertReadingSession(bookId, seconds, day) {
     String(d.getMonth() + 1).padStart(2, '0') +
     '-' +
     String(d.getDate()).padStart(2, '0');
-  run(
-    `INSERT INTO reading_sessions (book_id, day, seconds) VALUES (?, ?, ?)
-     ON CONFLICT(book_id, day) DO UPDATE SET seconds = seconds + excluded.seconds`,
-    [bookId || 'unknown', key, Math.max(0, seconds || 0)]
-  );
+  return transaction(() => {
+    run(
+      `INSERT INTO reading_sessions (book_id, day, seconds) VALUES (?, ?, ?)
+       ON CONFLICT(book_id, day) DO UPDATE SET seconds = seconds + excluded.seconds`,
+      [bookId || 'unknown', key, amount]
+    );
+    if (bookId) {
+      run(
+        'UPDATE books SET total_time_spent = COALESCE(total_time_spent, 0) + ? WHERE id = ?',
+        [amount, bookId]
+      );
+    }
+    return true;
+  });
 }
 
 // Test/introspection helper: raw session rows
@@ -1549,9 +1576,13 @@ function getReadingSessionRows() {
 
 // Reading activity per local-timezone day for the stats chart
 function getReadingActivity(days) {
-  const n = Math.max(1, Math.min(30, days || 7));
-  const rows = getAll(`SELECT day, SUM(seconds) as seconds FROM reading_sessions
-    WHERE day >= date('now', 'localtime', '-${n - 1} day') GROUP BY day ORDER BY day ASC`); // days are local dates
+  const requested = Math.floor(Number(days));
+  const n = Number.isFinite(requested) ? Math.max(1, Math.min(30, requested)) : 7;
+  const rows = getAll(
+    `SELECT day, SUM(seconds) as seconds FROM reading_sessions
+      WHERE day >= date('now', 'localtime', ?) GROUP BY day ORDER BY day ASC`, // days are local dates
+    ['-' + (n - 1) + ' day']
+  );
   const byDay = {};
   for (const r of rows) byDay[r.day] = r.seconds;
   const out = [];
@@ -1692,6 +1723,7 @@ module.exports = {
   beginBulkPersistence,
   endBulkPersistence,
   getDbFilePath,
+  exportBytes,
   getPersistStats,
   restoreDatabase,
   mergeFromBuffer,

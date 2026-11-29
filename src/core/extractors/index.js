@@ -1,7 +1,7 @@
 /* Phase 1 extractor front end. Every extractXxx takes a Buffer and returns a
- * bounded result: { raw } where raw holds cleaned metadata, never throws, and
- * never touches the filesystem (worker-safe). Sniffing is content-first; the
- * extension is only a hint.
+ * bounded result, { raw } where raw holds cleaned metadata (extractPdf returns
+ * it in a Promise). Extractors never throw and never touch the filesystem
+ * (worker-safe). Sniffing is content-first; the extension is only a hint.
  */
 const zipopen = require('../zipopen');
 const xmlsafe = require('../xmlsafe');
@@ -116,7 +116,7 @@ function smartBomDecode(buf) {
 }
 
 /* ---------- sniffing ---------- */
-/* pdf-lib/save and JSZip return Uint8Array, not Buffer — every extractor and
+/* Callers may pass a Uint8Array instead of a Buffer — every extractor and
  * the sniffer need Buffer methods (readUInt16BE, toString('latin1', a, b)).
  * Coerce with a zero-copy view when asked to.
  */
@@ -569,86 +569,104 @@ function extractEpub(bufRaw) {
 }
 
 /* ---------- PDF ---------- */
-function extractPdf(buf) {
+// pdf.js (already a dependency, and what the main process uses for PDF import)
+// reads the Info dictionary and the XMP packet. Only metadata is read here, so
+// no canvas is rendered; pdf.js still probes for DOMMatrix/Path2D/ImageData
+// when it loads, so the @napi-rs/canvas shims go in first, as utils/pdf.js does.
+let pdfjsPromise = null;
+function loadPdfjs() {
+  if (!pdfjsPromise) {
+    try {
+      process.env.DISABLE_SYSTEM_FONTS_LOAD = '1';
+      const canvas = require('@napi-rs/canvas');
+      if (typeof globalThis.DOMMatrix === 'undefined') globalThis.DOMMatrix = canvas.DOMMatrix;
+      if (typeof globalThis.Path2D === 'undefined') globalThis.Path2D = canvas.Path2D;
+      if (typeof globalThis.ImageData === 'undefined') globalThis.ImageData = canvas.ImageData;
+    } catch (e) {
+      /* metadata reading does not draw anything */
+    }
+    pdfjsPromise = import('pdfjs-dist/legacy/build/pdf.mjs');
+  }
+  return pdfjsPromise;
+}
+
+function pdfText(value) {
+  const first = Array.isArray(value) ? value.find((v) => typeof v === 'string' && v.trim()) : value;
+  if (typeof first !== 'string') return '';
+  return clean.cleanString(first.replace(/^þÿ/, ''));
+}
+
+async function extractPdf(bufRaw) {
   const rec = emptyRecord('pdf');
+  let doc = null;
   try {
-    // Require 'pdf-lib' lazily; a corrupted load path still yields a bounded result.
-    // PDFDocument.load is ASYNC (returns a Promise) — awaiting it is mandatory;
-    // calling doc getters on the raw Promise silently yields nothing.
-    const { PDFDocument } = require('pdf-lib');
-    return PDFDocument.load(buf, { ignoreEncryption: true, updateMetadata: false })
-      .then((doc) => {
-        rec.titles = [];
-        const title = doc.getTitle && doc.getTitle();
-        if (title) {
-          rec.title = clean.cleanString(title);
-          rec.titles.push({
-            text: rec.title,
-            type: 'main',
-            sortKey: sorts.titleSortKey(rec.title).key
-          });
+    const pdfjs = await loadPdfjs();
+    const buf = toBuf(bufRaw);
+    doc = await pdfjs.getDocument({
+      data: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
+      isEvalSupported: false,
+      useSystemFonts: false,
+      disableFontFace: true,
+      stopAtErrors: false,
+      verbosity: 0
+    }).promise;
+    const meta = await doc.getMetadata().catch(() => null);
+    const info = (meta && meta.info) || {};
+    const xmp = meta && meta.metadata;
+    const xmpGet = (name) => {
+      try {
+        return xmp && typeof xmp.get === 'function' ? xmp.get(name) : '';
+      } catch (e) {
+        return '';
+      }
+    };
+
+    const title = pdfText(info.Title) || pdfText(xmpGet('dc:title'));
+    if (title) {
+      rec.title = title;
+      rec.titles.push({ text: title, type: 'main', sortKey: sorts.titleSortKey(title).key });
+    }
+    const author = pdfText(info.Author) || pdfText(xmpGet('dc:creator'));
+    if (author) {
+      for (const a of sorts.splitAuthors(author)) {
+        if (a.name && !clean.isJunkAuthor(a.name)) {
+          rec.authors.push({ name: a.name, role: 'aut', sortName: sorts.authorSortName(a.name) });
         }
-        const author = doc.getAuthor && doc.getAuthor();
-        if (author) {
-          for (const a of sorts.splitAuthors(clean.cleanString(author))) {
-            if (a.name && !clean.isJunkAuthor(a.name)) {
-              rec.authors.push({
-                name: a.name,
-                role: 'aut',
-                sortName: sorts.authorSortName(a.name)
-              });
-            }
-          }
-        }
-        const subject = doc.getSubject && doc.getSubject();
-        if (subject)
-          rec.description = clean.capText(
-            clean.cleanString(subject, { keepNewlines: true }),
-            clean.DESCRIPTION_RAW_CAP
-          );
-        /** @type {string | string[] | null | undefined} */
-        let keywords = doc.getKeywords && doc.getKeywords();
-        if (keywords) {
-          if (typeof keywords === 'string') {
-            const parsed = /^\s*\[.*\]\s*$/.test(keywords) ? safeJsonParse(keywords) : null;
-            // pdf-lib encodes array keywords space-separated; CSV strings also occur
-            keywords = Array.isArray(parsed)
-              ? parsed.map(String)
-              : keywords.split(/\s*[,;]\s*|\s+/);
-          }
-          if (Array.isArray(keywords)) {
-            for (const k of keywords) {
-              const ks = clean.cleanString(String(k));
-              if (ks && !rec.subjects.includes(ks)) rec.subjects.push(ks);
-            }
-          }
-        }
-        const date = doc.getCreationDate && doc.getCreationDate();
-        if (date) {
-          const d = new Date(date);
-          if (!Number.isNaN(d.getTime())) rec.pubDate = d.toISOString().slice(0, 10);
-        }
-        rec.parseStatus = 'ok';
-        return { raw: rec };
-      })
-      .catch((e) => {
-        rec.parseStatus = 'error';
-        rec.errorReason = 'exception: ' + ((e && e.message) || e);
-        return { raw: rec };
-      });
+      }
+    }
+    const subject = pdfText(info.Subject) || pdfText(xmpGet('dc:description'));
+    if (subject) rec.description = clean.capText(subject, clean.DESCRIPTION_RAW_CAP);
+    // Keywords are one free-text field; split on list separators only, so a
+    // phrase such as "machine learning" stays one subject.
+    for (const k of pdfText(info.Keywords).split(/\s*[,;]\s*/)) {
+      const ks = clean.cleanString(k);
+      if (ks && !rec.subjects.includes(ks)) rec.subjects.push(ks);
+    }
+    const language = pdfText(info.Language) || pdfText(xmpGet('dc:language'));
+    if (language) rec.language = language.toLowerCase();
+    const created =
+      typeof info.CreationDate === 'string' && pdfjs.PDFDateString
+        ? pdfjs.PDFDateString.toDateObject(info.CreationDate)
+        : null;
+    if (created && !Number.isNaN(created.getTime())) {
+      rec.pubDate = normalizePartialDate(created.toISOString().slice(0, 10));
+    }
+    if (Number.isInteger(doc.numPages) && doc.numPages > 0) rec.pageCount = doc.numPages;
+    if (info.EncryptFilterName) rec.warnings.push('encrypted');
+    rec.parseStatus = 'ok';
   } catch (e) {
     rec.parseStatus = 'error';
     rec.errorReason = 'exception: ' + ((e && e.message) || e);
-    return { raw: rec };
+  } finally {
+    if (doc) {
+      try {
+        await doc.destroy();
+      } catch (e) {
+        /* already gone */
+      }
+    }
   }
-}
-
-function safeJsonParse(s) {
-  try {
-    return JSON.parse(s);
-  } catch (e) {
-    return null;
-  }
+  return { raw: rec };
 }
 
 /* ---------- MOBI / AZW3 ---------- */
@@ -1111,7 +1129,7 @@ function withExclude(r) {
   return r;
 }
 
-/* Async by nature of the PDF extractor (pdf-lib loads are Promise-based);
+/* Async by nature of the PDF extractor (pdf.js loads are Promise-based);
  * every other path resolves synchronously inside the Promise. */
 async function extractAuto(bufRaw, ext, opts) {
   try {

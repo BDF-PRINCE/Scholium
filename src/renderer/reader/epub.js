@@ -304,7 +304,8 @@ function bindHostNavigation(container, rendition) {
 // ============================================================
 export async function renderEpub(book, container, ctx) {
   try {
-    // Try epub.js first if CDN loaded
+    // epub.js (vendored) renders the book; the IPC fallback below only runs if
+    // that script failed to load.
     if (typeof ePub !== 'undefined') {
       renditionHandle = ePub(book.path);
       const rendition = renditionHandle.renderTo(container, {
@@ -322,7 +323,15 @@ export async function renderEpub(book, container, ctx) {
       const show = isCfi
         ? rendition.display(savedLoc).catch(() => rendition.display())
         : rendition.display();
-      if (show && typeof show.catch === 'function') show.catch(() => {});
+      if (show && typeof show.catch === 'function') {
+        // A book epub.js cannot open used to leave a blank reader with no word
+        // of what went wrong.
+        show.catch((err) => {
+          console.error('EPUB display failed:', err);
+          if (!ctx.isCurrentBook(book)) return;
+          container.innerHTML = `<div class="empty-state"><div class="empty-state-text">This EPUB could not be displayed: ${escapeHTML((err && err.message) || 'unknown error')}</div></div>`;
+        });
+      }
 
       rendition.on('rendered', (section, view) => {
         const fromView = view && view.document && view.document.body;
@@ -345,13 +354,19 @@ export async function renderEpub(book, container, ctx) {
       });
       rendition.on('relocated', (location) => {
         if (location && location.start && location.start.cfi) {
-          const patch = { current_location: location.start.cfi };
+          const patch = {};
+          // A jump to a note or highlight is not the reader moving on: it must
+          // not replace the stored resume point (same rule as the scroll readers).
+          if (ctx.shouldSaveLocation()) patch.current_location = location.start.cfi;
           const pct = locationPercent(location);
-          if (pct !== null) {
-            patch.progress_percent = Math.max(pct, book.progress_percent || 0);
-            book.progress_percent = patch.progress_percent;
-          }
-          ipc.dbUpdateBook(book.id, patch);
+          if (pct !== null) patch.progress_percent = Math.max(pct, book.progress_percent || 0);
+          if (!Object.keys(patch).length) return;
+          // `book` is the object the library lists hold: keep it current so a
+          // reopen from a list resumes here, not at the position it loaded with.
+          Object.assign(book, patch);
+          ipc.dbUpdateBook(book.id, patch).catch((err) => {
+            console.error('EPUB progress save failed:', err && err.message);
+          });
         }
       });
 

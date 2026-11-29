@@ -7,12 +7,18 @@
 export const appState = {
   previousPage: 'home',
   currentPage: 'home',
+  // The page a book was opened from: Back and Escape return here.
+  readerReturnPage: 'home',
   currentBook: null,
   currentTheme: 'light',
   sidebarOpen: true,
   allBooks: [],
   typingInterval: null,
   bookStartTime: null,
+  // Reading time up to this moment has already been recorded.
+  timeFlushedAt: null,
+  // Programmatic jumps (to a note) must not move the stored resume point.
+  suppressLocationSaveUntil: 0,
   readingSessionTimer: null,
   readerTextLayer: null,
   annotationsCache: [],
@@ -30,6 +36,6 @@ export const appState = {
   readerChunkObserver: null,
   readerChunks: [],
   chromeReady: false,
-  backupProgressBound: false,
+  persistErrorBound: false,
   selectionListenerDoc: null
 };

@@ -5,11 +5,12 @@ import { ipc } from '../ipc.js';
 import { escapeHTML, sanitizeBookHtml, sanitizeAppHtml } from '../safe-html.js';
 
 // ===== Smart text decoding (BOM / declared charset / windows-1252 fallback) =====
-function base64ToBytes(b64) {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-  return bytes;
+// The file arrives as raw bytes (no base64 round trip, which also capped book
+// size at what one JS string can hold). The Uint8Array may be a view into a
+// larger buffer, so callers use it with its own offset and length.
+async function readBytes(filePath) {
+  const data = await ipc.readFileBuffer(filePath);
+  return data instanceof Uint8Array ? data : new Uint8Array(data || []);
 }
 
 function sniffDeclaredCharset(head) {
@@ -52,8 +53,7 @@ function decodeSmartBytes(bytes, declaredCharset) {
 }
 
 async function readTextSmart(filePath) {
-  const b64 = await ipc.readFileBase64(filePath);
-  const bytes = base64ToBytes(b64);
+  const bytes = await readBytes(filePath);
   const head = new TextDecoder('latin1').decode(bytes.subarray(0, 2048)); // declarations are ASCII
   return decodeSmartBytes(bytes, sniffDeclaredCharset(head));
 }
@@ -95,8 +95,7 @@ export async function renderText(book, container, ctx) {
 
     // HWP — Hangul Word Processor (3.x = OLE2 container, 5.x = XML-ish "HWPML")
     if (ext === 'hwp') {
-      const b64 = await ipc.readFileBase64(book.path);
-      const bytes = base64ToBytes(b64);
+      const bytes = await readBytes(book.path);
       let text = '';
       if (bytes[0] === 0xd0 && bytes[1] === 0xcf) {
         // HWP 3.x: binary OLE2 compound file — scan for readable text runs
@@ -137,8 +136,10 @@ export async function renderText(book, container, ctx) {
     if (ext === 'docx') {
       // mammoth.js is vendored locally (./vendor/mammoth.browser.min.js)
       if (typeof mammoth !== 'undefined') {
-        const buffer = await ipc.readFileBuffer(book.path);
-        const result = await mammoth.convertToHtml({ arrayBuffer: buffer.buffer });
+        const bytes = await readBytes(book.path);
+        // Copy out exactly this file's bytes: .buffer alone can be a larger pool.
+        const arrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+        const result = await mammoth.convertToHtml({ arrayBuffer });
         container.innerHTML = sanitizeBookHtml(result.value);
         ctx.styleTextContent(container);
       } else {

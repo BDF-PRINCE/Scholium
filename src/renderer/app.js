@@ -1,7 +1,13 @@
 /* ===== Scholium - Renderer Process ===== */
 
 import { ipc } from './ipc.js';
-import { showToast, closeModalOverlay, createCustomDropdown } from './ui.js';
+import {
+  showToast,
+  closeModalOverlay,
+  createCustomDropdown,
+  snapshotBodyMenus,
+  reapDetachedMenus
+} from './ui.js';
 import { backgrounds } from './backgrounds.js';
 import { appState } from './state.js';
 import {
@@ -97,6 +103,7 @@ async function teardownReader({ save = false } = {}) {
   appState.readerUserScrolled = false;
   appState.pdfSelectionBlocked = false;
   appState.bookStartTime = null;
+  appState.timeFlushedAt = null;
   appState.currentBook = null;
 }
 
@@ -139,7 +146,7 @@ function setupAppChrome() {
 }
 
 async function loadAppData() {
-  const status = ipc.getStartupStatus ? await ipc.getStartupStatus() : { ok: true, error: null };
+  const status = await ipc.getStartupStatus();
   if (!status.ok) throw new Error(status.error || 'Library storage is unavailable');
 
   // Load preferences from SQLite Settings table via IPC
@@ -160,18 +167,16 @@ async function loadAppData() {
   await initSupportPopup();
   await refreshBookList();
   if (backgrounds) await backgrounds.init();
-  if (ipc.onBackupProgress && !appState.backupProgressBound) {
-    appState.backupProgressBound = true;
-    ipc.onBackupProgress(({ done, total }) => {
-      const overlay = document.getElementById('importOverlay');
-      const progressText = document.getElementById('importProgress');
-      const barFill = document.getElementById('importBarFill');
-      overlay.classList.add('show');
-      progressText.textContent = `Restoring backup ${done}/${total}...`;
-      barFill.style.width = total ? `${(done / total) * 100}%` : '0%';
-      if (total && done >= total) {
-        setTimeout(() => overlay.classList.remove('show'), 800);
-      }
+  // Backup progress is shown by the Settings page, which owns the export and
+  // restore actions and labels each one; a global listener here used to call
+  // every export "Restoring backup".
+  if (!appState.persistErrorBound) {
+    appState.persistErrorBound = true;
+    ipc.onDbPersistError((info) => {
+      reportError(
+        'Your library could not be saved to disk, so recent changes may be lost',
+        (info && info.message) || 'unknown error'
+      );
     });
   }
   await navigateTo('home');
@@ -184,7 +189,7 @@ async function retryStartup() {
     btn.textContent = 'Retrying...';
   }
   try {
-    const status = ipc.retryStartup ? await ipc.retryStartup() : { ok: true };
+    const status = await ipc.retryStartup();
     if (!status.ok) throw new Error(status.error || 'Still unavailable');
     await loadAppData();
     hideStartupError();
@@ -212,10 +217,11 @@ document.addEventListener('DOMContentLoaded', async () => {
 async function loadSidebarState() {
   try {
     const state = await ipc.settingGet('sidebarOpen');
-    if (state !== null) {
-      appState.sidebarOpen = state;
+    if (state !== null && state !== undefined) {
+      // Settings are stored as strings, and the string 'false' is truthy.
+      appState.sidebarOpen = state !== 'false' && state !== false;
       const sidebar = document.getElementById('sidebar');
-      if (!appState.sidebarOpen) sidebar.classList.add('collapsed');
+      sidebar.classList.toggle('collapsed', !appState.sidebarOpen);
     }
   } catch (e) {
     // A failed preference read must not block the rest of startup.
@@ -270,7 +276,7 @@ async function navigateTo(page) {
   });
   // Snapshot the body-level menus of the page we are about to replace; once the new page has
   // rendered their owners are detached, so they can be reaped safely.
-  const staleMenus = [...document.querySelectorAll('.custom-dropdown-menu')];
+  const staleMenus = snapshotBodyMenus();
 
   const content = document.getElementById('contentArea');
   // Restore layout overridden by the reader (edge-to-edge, scroll disabled)
@@ -315,10 +321,7 @@ async function navigateTo(page) {
       await renderHome(content);
   }
 
-  staleMenus.forEach((m) => {
-    const owner = /** @type {any} */ (m)._owner;
-    if (owner && !owner.isConnected) m.remove();
-  });
+  reapDetachedMenus(staleMenus);
 }
 
 // ===== Sidebar =====
@@ -373,7 +376,9 @@ function setupModal() {
 const readerContext = {
   isCurrentBook: (book) => !!appState.currentBook && book.id === appState.currentBook.id,
   getCurrentPage: () => appState.currentPage,
-  getPreviousPage: () => appState.previousPage,
+  // The page behind the reader (where the book was opened from)
+  getPreviousPage: () => appState.readerReturnPage || 'home',
+  shouldSaveLocation: () => Date.now() >= appState.suppressLocationSaveUntil,
   navigateTo: (page) => navigateTo(page),
   saveReadingProgress: () => saveReadingProgress(),
   openBook: (book) => openBook(book),
@@ -392,13 +397,24 @@ async function openBook(book, opts = {}) {
   // Releasing the previous session first keeps canvases, iframes and listeners
   // from stacking when a book is opened straight from another one.
   await teardownReader({ save: true });
+  // Pages build cards from fresh database rows, while All Books keeps the cached
+  // list. Read through the cached object (refreshed with the fresh row) so that
+  // progress and the resume point written during reading land in the one
+  // object every list shows.
+  const cached = appState.allBooks.find((b) => b.id === book.id);
+  if (cached && cached !== book) book = Object.assign(cached, book);
+  // The reader is not a page of its own: the page underneath is where Back goes.
+  appState.readerReturnPage = appState.currentPage || 'home';
   appState.currentBook = book;
   appState.bookStartTime = Date.now();
+  appState.timeFlushedAt = appState.bookStartTime;
 
-  await ipc.dbUpdateBook(book.id, {
-    last_opened: Math.floor(Date.now() / 1000),
-    status: 'reading'
-  });
+  // Opening a book starts it, but never demotes one marked finished. The card's
+  // object is updated too, since lists reuse it until they are reloaded.
+  const openPatch = { last_opened: Math.floor(Date.now() / 1000) };
+  if (!book.status || book.status === 'unread') openPatch.status = 'reading';
+  Object.assign(book, openPatch);
+  await ipc.dbUpdateBook(book.id, openPatch);
 
   const content = document.getElementById('contentArea');
   content.innerHTML = '';
@@ -421,9 +437,7 @@ async function openBook(book, opts = {}) {
   backBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg> Back`;
   backBtn.addEventListener('click', async () => {
     await saveReadingProgress();
-    // Save current page as last page before going to reader
-    await ipc.settingSet('lastPage', appState.previousPage);
-    await navigateTo(appState.previousPage);
+    await navigateTo(appState.readerReturnPage || 'home');
   });
   toolbar.appendChild(backBtn);
 
@@ -507,13 +521,14 @@ async function openBook(book, opts = {}) {
   appState.readerUserScrolled = false;
   clearTimeout(appState.readerProgressTimer);
 
-  // Periodic reading-session write (30s buckets) so progress survives crashes
+  // Periodic reading-time and progress write so a crash loses at most 30 s
   clearInterval(appState.readingSessionTimer);
   appState.readingSessionTimer = setInterval(() => {
     if (!appState.currentBook || !appState.bookStartTime) return; // left the reader: nothing to record
-    ipc
-      .dbUpsertReadingSession(appState.currentBook.id, 30)
-      .catch((err) => console.error('Reading session write failed:', err.message));
+    const recorded = flushReadingTime();
+    if (recorded) {
+      recorded.catch((err) => console.error('Reading session write failed:', err.message));
+    }
     persistLiveProgress();
   }, 30000);
 
@@ -681,7 +696,10 @@ async function persistLiveProgress() {
   if (!pctChanged && !locChanged) return;
   appState.lastSavedProgress = merged;
   if (loc) appState.lastSavedLocation = loc;
+  // The open book is the same object the library lists hold: keep its resume
+  // point current, or reopening it from a list jumps back to an old position.
   appState.currentBook.progress_percent = merged;
+  if (loc) appState.currentBook.current_location = loc;
   const patch = { progress_percent: merged };
   if (loc) patch.current_location = loc;
   try {
@@ -691,28 +709,49 @@ async function persistLiveProgress() {
   }
 }
 
+// Record the reading time since the last flush. The 30 s timer and the final
+// save share this, so every second is counted exactly once; the main process
+// adds it to the day's session and to the book's total in one write.
+function flushReadingTime() {
+  const book = appState.currentBook;
+  if (!book || !appState.timeFlushedAt) return null;
+  const seconds = Math.floor((Date.now() - appState.timeFlushedAt) / 1000);
+  if (seconds <= 0) return null;
+  appState.timeFlushedAt += seconds * 1000;
+  book.total_time_spent = (Number(book.total_time_spent) || 0) + seconds;
+  return ipc.dbUpsertReadingSession(book.id, seconds);
+}
+
+// Every write is sent before the first await: on window close (beforeunload)
+// the page cannot wait for replies, and a read-then-write lost the session.
 async function saveReadingProgress() {
-  if (!appState.currentBook || !appState.bookStartTime) return;
-  const elapsed = Math.floor((Date.now() - appState.bookStartTime) / 1000);
-  // Record the per-day reading session too (upsert; sentinel 'unknown' when bookless)
-  ipc.dbUpsertReadingSession(appState.currentBook.id, elapsed).catch(() => {});
-  const book = await ipc.dbGetBookById(appState.currentBook.id);
-  if (book) {
-    const patch = {
-      total_time_spent: (book.total_time_spent || 0) + elapsed
-    };
-    const pct = liveProgressPercent();
-    if (pct !== null) {
-      patch.progress_percent = Math.max(pct, book.progress_percent || 0);
-    }
-    if (appState.readerUserScrolled) {
-      const loc = currentReaderLocation();
-      if (loc) patch.current_location = loc;
-    }
-    await ipc.dbUpdateBook(appState.currentBook.id, patch);
+  const book = appState.currentBook;
+  if (!book || !appState.bookStartTime) return;
+  const pending = [];
+  const recorded = flushReadingTime();
+  if (recorded) pending.push(recorded);
+  const patch = {};
+  const pct = liveProgressPercent();
+  if (pct !== null) {
+    const merged = Math.max(pct, Number(book.progress_percent) || 0);
+    if (merged !== book.progress_percent) patch.progress_percent = merged;
+  }
+  if (appState.readerUserScrolled) {
+    const loc = currentReaderLocation();
+    if (loc && loc !== book.current_location) patch.current_location = loc;
+  }
+  if (Object.keys(patch).length) {
+    Object.assign(book, patch);
+    pending.push(ipc.dbUpdateBook(book.id, patch));
   }
   // Idempotent per session: Back button and navigateTo both save — only once
   appState.bookStartTime = null;
+  appState.timeFlushedAt = null;
+  for (const result of await Promise.allSettled(pending)) {
+    if (result.status === 'rejected') {
+      console.error('Progress save failed:', result.reason && result.reason.message);
+    }
+  }
 }
 
 function styleTextContent(container) {

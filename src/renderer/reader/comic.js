@@ -6,9 +6,12 @@ import { escapeHTML, sanitizeAppHtml } from '../safe-html.js';
 let comicIndex = 0;
 let comicTotal = 0;
 let comicKeyHandler = null;
+// Bumped on every page request: a slower earlier load must not paint over the
+// page the reader has moved on to (rapid clicks used to stack two pages).
+let comicLoadToken = 0;
 
 // ============================================================
-// COMIC RENDERER (FIXED: fully implemented with proper viewer)
+// COMIC RENDERER
 // ============================================================
 export async function renderComic(book, container, ctx) {
   try {
@@ -27,6 +30,8 @@ export async function renderComic(book, container, ctx) {
       return;
     }
 
+    bindComicKeys(book, container, ctx);
+
     // Resume on the saved page when there is one, else start at the beginning
     const saved = String(book.current_location || '');
     const resumeIdx = saved.startsWith('comic:')
@@ -40,7 +45,32 @@ export async function renderComic(book, container, ctx) {
   }
 }
 
+// One document-level listener per opened comic. It acts only while this book's
+// reader is on screen (the page behind the reader can be any page, Home too).
+function bindComicKeys(book, container, ctx) {
+  if (comicKeyHandler) document.removeEventListener('keydown', comicKeyHandler);
+  comicKeyHandler = (e) => {
+    if (!container.isConnected || !ctx.isCurrentBook(book)) return;
+    if (document.querySelector('.modal-overlay.show')) return;
+    const target = e.target;
+    if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) {
+      return;
+    }
+    if (e.key === 'ArrowRight' || e.key === ' ') {
+      e.preventDefault();
+      if (comicIndex < comicTotal - 1) showComicPage(book, container, comicIndex + 1, ctx);
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      if (comicIndex > 0) showComicPage(book, container, comicIndex - 1, ctx);
+    } else if (e.key === 'Escape') {
+      ctx.navigateTo(ctx.getPreviousPage());
+    }
+  };
+  document.addEventListener('keydown', comicKeyHandler);
+}
+
 async function showComicPage(book, container, index, ctx) {
+  const token = ++comicLoadToken;
   comicIndex = index;
   container.innerHTML = '';
   container.style.display = 'flex';
@@ -56,6 +86,7 @@ async function showComicPage(book, container, index, ctx) {
 
   // Fetch page base64 from main process
   const pageData = await ipc.comicGetPageBase64(book.path, index);
+  if (token !== comicLoadToken || !container.isConnected) return;
 
   if (!pageData) {
     container.innerHTML =
@@ -104,31 +135,15 @@ async function showComicPage(book, container, index, ctx) {
   nav.appendChild(nextBtn);
   container.appendChild(nav);
 
-  // Keyboard navigation
-  const keyHandler = (e) => {
-    if (ctx.getCurrentPage() !== 'home') {
-      // still in reader
-      if (e.key === 'ArrowRight' || e.key === ' ') {
-        if (comicIndex < comicTotal - 1) showComicPage(book, container, comicIndex + 1, ctx);
-      } else if (e.key === 'ArrowLeft') {
-        if (comicIndex > 0) showComicPage(book, container, comicIndex - 1, ctx);
-      } else if (e.key === 'Escape') {
-        document.removeEventListener('keydown', keyHandler);
-        ctx.saveReadingProgress();
-        ctx.navigateTo(ctx.getPreviousPage());
-      }
-    }
-  };
-  if (comicKeyHandler) document.removeEventListener('keydown', comicKeyHandler);
-  comicKeyHandler = keyHandler;
-  document.addEventListener('keydown', comicKeyHandler);
-
-  // Update progress + resume position
-  const progress = Math.round(((comicIndex + 1) / comicTotal) * 100);
-  await ipc.dbUpdateBook(book.id, {
-    progress_percent: progress,
+  // Resume point = this page; progress = furthest page reached, as in every
+  // other reader (paging back to re-read must not shrink the progress bar).
+  const pageProgress = Math.round(((comicIndex + 1) / comicTotal) * 100);
+  const patch = {
+    progress_percent: Math.max(pageProgress, Number(book.progress_percent) || 0),
     current_location: 'comic:' + comicIndex
-  });
+  };
+  Object.assign(book, patch);
+  await ipc.dbUpdateBook(book.id, patch);
 }
 
 /** Drop the document-level key listener and page counters. */
@@ -137,6 +152,7 @@ export function destroyComic() {
     document.removeEventListener('keydown', comicKeyHandler);
     comicKeyHandler = null;
   }
+  comicLoadToken++;
   comicIndex = 0;
   comicTotal = 0;
 }

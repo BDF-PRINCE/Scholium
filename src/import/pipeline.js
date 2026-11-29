@@ -50,6 +50,14 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function fileSizeOf(filePath) {
+  try {
+    return fs.statSync(filePath).size;
+  } catch (e) {
+    return 0;
+  }
+}
+
 function clampInt(value, fallback, min, max) {
   const n = Number(value);
   if (!Number.isFinite(n)) return fallback;
@@ -252,6 +260,7 @@ async function importOne(job) {
       let meta;
       let pdfDoc = null;
       let extractedRaw = null; // full core record, stored in book_metadata
+      let extractError = null; // why the worker could not read metadata, if it could not
       let fingerprint = null;
       const parseStart = Date.now();
       try {
@@ -269,15 +278,26 @@ async function importOne(job) {
             coverBuffer: null
           };
         } else {
-          // Extraction (parse + embedded cover read) runs in the worker pool.
+          // Extraction (parse + embedded cover read) runs in the worker pool. A
+          // failure there (deadline, unreadable or oversized file, worker crash)
+          // must not lose the book, the same rule covers follow: it is imported
+          // with the filename-derived title and the reason is kept for Book Info.
           fingerprint = await contentFingerprint(sourcePath, stat.size);
-          const res = await extraction.extractPath(sourcePath, path.extname(sourcePath));
-          extractedRaw = res.raw;
+          let res = null;
+          try {
+            res = await extraction.extractPath(sourcePath, path.extname(sourcePath), {
+              fileSize: stat.size
+            });
+          } catch (extractFailure) {
+            extractError = errorMessage(extractFailure).slice(0, 300);
+            warnings.push('metadata could not be read: ' + extractError);
+          }
+          extractedRaw = res && res.raw ? res.raw : null;
           meta = rawToLegacyMeta(
             extractedRaw,
             path.extname(sourcePath).toLowerCase(),
             titleFallback,
-            res.coverBuffer
+            res ? res.coverBuffer : null
           );
         }
       } catch (error) {
@@ -389,7 +409,11 @@ async function importOne(job) {
         if (ok) {
           // The extracted record lands with the book insert: one transaction,
           // so a book row and its metadata can never diverge.
-          if (extractedRaw && ok && format !== 'pdf') {
+          if (extractError) {
+            // Recorded now so the startup re-extraction does not retry a file
+            // that already failed for the same reason.
+            db.markExtractError(book.id, extractError);
+          } else if (extractedRaw && format !== 'pdf') {
             const importStatus =
               extractedRaw.parseStatus === 'partial'
                 ? 'partial'
@@ -787,10 +811,13 @@ async function backfillCovers(root, options = {}) {
           doc = await pdf.openPdf(book.path);
           cover = await pdf.renderPdfCover(doc, limits);
         } else {
-          // Same worker extractor as the import path: one metadata pipeline.
-          const res = await extraction.extractPath(book.path, path.extname(book.path));
+          // Same worker extractor and cover pool as the import path: decoding a
+          // cover is CPU-heavy and must not run on the main loop at startup.
+          const res = await extraction.extractPath(book.path, path.extname(book.path), {
+            fileSize: fileSizeOf(book.path)
+          });
           if (res.coverBuffer && res.coverBuffer.length) {
-            cover = await images.normalizeCover(res.coverBuffer, limits);
+            cover = await extraction.coverEncode(res.coverBuffer, limits);
           }
         }
       } finally {
@@ -903,7 +930,9 @@ async function extractOneBook(row) {
     out.stat = await fsp.stat(row.path);
     if (!out.stat.isFile()) throw new ImportError('not_a_file', 'Book location is not a file');
     out.fingerprint = await contentFingerprint(row.path, out.stat.size);
-    out.res = await extraction.extractPath(row.path, path.extname(row.path));
+    out.res = await extraction.extractPath(row.path, path.extname(row.path), {
+      fileSize: out.stat.size
+    });
   } catch (e) {
     out.error = e;
   }

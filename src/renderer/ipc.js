@@ -14,24 +14,14 @@ const bridge = window.electron;
 const METHODS = [
   // Import
   'importBooks',
-  'importFolder',
   'importBooksRun',
   'onImportProgress',
-  // Metadata
-  'metadataExtractPending',
-  'metadataPendingCount',
-  'onMetadataExtractProgress',
   // Covers
-  'saveCover',
   'getCoverPath',
   'deleteCover',
   // File reading
-  'readFile',
   'readFileBuffer',
-  'readFileBase64',
-  'readTextFile',
   // Books
-  'dbAddBook',
   'dbGetBooks',
   'dbGetBooksQuery',
   'dbGetBooksByStatus',
@@ -45,11 +35,9 @@ const METHODS = [
   'showBookInFolder',
   'copyBookHash',
   'dbDeleteBook',
-  'dbGetBooksCount',
   // Shelves
   'dbAddShelf',
   'dbGetShelfs',
-  'dbGetShelfBooks',
   'dbGetShelfsWithBooks',
   'dbAddBookToShelf',
   'dbRemoveBookFromShelf',
@@ -59,7 +47,6 @@ const METHODS = [
   'dbUpsertReadingSession',
   // Quotes
   'dbAddQuote',
-  'dbGetQuotes',
   'dbGetAllQuotes',
   'dbDeleteQuote',
   // Annotations
@@ -69,6 +56,7 @@ const METHODS = [
   'dbDeleteAnnotation',
   // Stats
   'dbGetStats',
+  'onDbPersistError',
   // Settings
   'settingSet',
   'settingGet',
@@ -80,11 +68,10 @@ const METHODS = [
   // External shell
   'openExternal',
   'openPath',
-  'showItemInFolder',
+  'clipboardWriteText',
   // App metadata
   'setZoomFactor',
   'getLibraryFolder',
-  'getUserDataPath',
   'getAppVersion',
   // Backup
   'exportData',
@@ -93,15 +80,12 @@ const METHODS = [
   'factoryReset',
   'onBackupProgress',
   // Format readers
-  'comicGetPages',
   'comicGetPageBase64',
   'comicGetPageCount',
   'epubGetContent',
   'epubReadImage',
   'mobiGetText',
-  'fb2GetText',
-  'pdfGetText',
-  'pdfGetBase64'
+  'fb2GetText'
 ];
 
 /**

@@ -1,6 +1,5 @@
 /* Worker thread entry point. Receives jobs from the pool:
  *   { op: 'coverEncode', bufferBase64, opts }
- *   { op: 'extract', bufferBase64, ext, opts, formatHint }
  *   { op: 'extractViaPath', path, opts }
  * Results are posted as { ok, result? , error? } — the pool applies deadlines
  * and cancellation; this file only does the actual work.
@@ -30,28 +29,21 @@ async function coverEncode(bufferBase64, opts) {
   };
 }
 
-async function extract(bufferBase64, ext, opts) {
-  const buf = decode(bufferBase64);
-  const result = await extractors.extractAuto(buf, ext, opts || {});
-  // strip the binary cover out to a base64 payload for safe transfer
+/* The worker reads the book itself and hands the Buffer straight to the
+ * extractors. (Encoding the whole file as base64 first tripled the memory and
+ * failed outright above ~384 MiB, the largest string V8 can build.) Only the
+ * small embedded cover crosses back to the main thread, as base64. */
+async function extractViaPath(p, opts) {
+  const fs = require('fs');
+  const path = require('path');
+  const buf = fs.readFileSync(p);
+  const result = await extractors.extractAuto(buf, path.extname(p || ''), opts || {});
   let coverBase64 = null;
-  if (result.raw.coverBuffer) {
-    coverBase64 = result.raw.coverBuffer.toString('base64');
+  if (result.raw && result.raw.coverBuffer) {
+    coverBase64 = Buffer.from(result.raw.coverBuffer).toString('base64');
     result.raw.coverBuffer = null;
   }
-  return {
-    raw: result.raw,
-    coverBase64,
-    exclude: result.exclude === true,
-    excluded: result.exclude === true
-  };
-}
-
-function extractViaPath(p, opts) {
-  const fs = require('fs');
-  const data = fs.readFileSync(p);
-  const buf = Buffer.from(data);
-  return extract(buf.toString('base64'), require('path').extname(p || ''), opts);
+  return { raw: result.raw, coverBase64 };
 }
 
 (async () => {
@@ -63,17 +55,6 @@ function extractViaPath(p, opts) {
       switch (op) {
         case 'coverEncode':
           result = await coverEncode(payload.bufferBase64, payload.opts || {});
-          break;
-        case 'deadlineProbe':
-          // A deliberately non-terminating payload so the pool's per-job
-          // deadline path is exercised end-to-end (the worker is terminated).
-          await new Promise(function never() {
-            /* intentionally never settles */
-          });
-          result = null;
-          break;
-        case 'extract':
-          result = await extract(payload.bufferBase64, payload.ext, payload.opts || {});
           break;
         case 'extractViaPath':
           result = await extractViaPath(payload.path, payload.opts || {});

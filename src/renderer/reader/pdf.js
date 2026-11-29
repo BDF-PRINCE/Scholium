@@ -36,13 +36,12 @@ export async function renderPdf(book, container, ctx) {
 
     // pdf-loader.js is the single owner of workerSrc (local module worker).
 
-    // Get PDF base64 from main process
-    const base64 = await ipc.pdfGetBase64(book.path);
-    const binaryStr = atob(base64);
-    const bytes = new Uint8Array(binaryStr.length);
-    for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i);
+    // Raw bytes from the main process: no base64 string, so large PDFs are not
+    // capped by the maximum JS string length and need no decode loop here.
+    const data = await ipc.readFileBuffer(book.path);
+    const bytes = data instanceof Uint8Array ? data : new Uint8Array(data || []);
 
-    const pdf = await pdfjsLib.getDocument({ data: bytes }).promise;
+    const pdf = await pdfjsLib.getDocument({ data: bytes, isEvalSupported: false }).promise;
     // A different book can be opened while this document is still parsing.
     if (!ctx.isCurrentBook(book)) {
       try {

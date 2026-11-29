@@ -26,8 +26,6 @@ if (!gotTheLock) {
 // Init database and metadata in main process (Node context)
 const db = require('./db/database');
 const storage = require('./utils/storage');
-const images = require('./utils/images');
-const pdf = require('./utils/pdf');
 const pipeline = require('./import/pipeline');
 const extraction = require('./worker/extraction');
 const backgroundsCore = require('./core/backgrounds');
@@ -93,7 +91,8 @@ const RENDERER_DIR = path.join(__dirname, 'renderer');
 const MAX_READ_BYTES = 512 * 1024 * 1024;
 
 /* IPC is a trust boundary: only the app's own top-level renderer frame may call
- * a handler. A reloaded, navigated or embedded frame is refused. */
+ * a handler. An embedded frame, or a frame showing anything other than the
+ * bundled renderer, is refused. */
 function trustedSender(event) {
   if (!event || !mainWindow || mainWindow.isDestroyed()) return false;
   try {
@@ -130,15 +129,13 @@ function resolveBookFilePath(filePath) {
   return candidate;
 }
 
-function readBookFile(filePath, encoding) {
+function readBookFile(filePath) {
   const resolved = resolveBookFilePath(filePath);
   if (!resolved) throw new Error('File is not available');
-  const stat = fs.statSync(resolved);
-  if (stat.size > MAX_READ_BYTES) throw new Error('File is too large');
-  return {
-    path: resolved,
-    data: encoding ? fs.readFileSync(resolved, encoding) : fs.readFileSync(resolved)
-  };
+  if (fs.statSync(resolved).size > MAX_READ_BYTES) throw new Error('File is too large to open');
+  // Raw bytes only: a base64 or UTF-8 string would cap books at the maximum JS
+  // string length (~512M characters, so ~384 MiB once base64-encoded).
+  return { path: resolved, data: fs.readFileSync(resolved) };
 }
 
 /* Import sources come from a native dialog or drag-and-drop, so they may live
@@ -292,10 +289,14 @@ app.on('activate', () => {
 });
 
 // Belt and braces for any webContents Electron creates: no new windows, no
-// navigation away from the app, no permission grants.
+// navigation away from the app. A reload of the same page (window.location
+// .reload() after a backup restore or factory reset) is still a navigation and
+// emits will-navigate, so it is the one destination that stays allowed.
 app.on('web-contents-created', (event, contents) => {
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  contents.on('will-navigate', (e) => e.preventDefault());
+  contents.on('will-navigate', (e, url) => {
+    if (url !== contents.getURL()) e.preventDefault();
+  });
   contents.on('will-attach-webview', (e) => e.preventDefault());
 });
 
@@ -335,13 +336,6 @@ handle('import-books', async () => {
   return result.canceled ? [] : result.filePaths;
 });
 
-handle('import-folder', async () => {
-  const result = await dialog.showOpenDialog(mainWindow, {
-    properties: ['openDirectory']
-  });
-  return result.canceled ? null : result.filePaths[0];
-});
-
 // Full import pipeline (hash -> parse -> cover -> managed copy -> DB transaction)
 handle('import-books-run', async (event, filePaths) => {
   if (!Array.isArray(filePaths)) throw new Error('Invalid import list');
@@ -356,48 +350,36 @@ handle('import-books-run', async (event, filePaths) => {
   });
 });
 
-handle('metadata-extract-pending', async (event, payload = {}) => {
-  const sender = event.sender;
-  const result = await pipeline.extractPendingBooks(app.getPath('userData'), {
-    limit: Number(payload && payload.limit) > 0 ? Number(payload.limit) : 1000,
-    batchSize: Number(payload && payload.batchSize) > 0 ? Number(payload.batchSize) : 32,
-    onProgress: (p) => {
-      if (sender && !sender.isDestroyed()) sender.send('metadata-extract-progress', p);
-    }
-  });
-  return result;
-});
-
-handle('metadata-pending-count', () => db.getPendingExtractCount());
-
 function sanitizeBookId(id) {
   return typeof id === 'string' && /^[A-Za-z0-9_-]{1,120}$/.test(id) ? id : null;
 }
 
-handle('save-cover', async (event, payload) => {
-  if (!security.isPlainObject(payload)) return null;
-  const safeId = sanitizeBookId(payload.id);
-  if (!safeId || !payload.buffer) return null;
-  const raw = Buffer.from(payload.buffer);
-  if (!raw.length || raw.length > 64 * 1024 * 1024) return null;
-  const normalized = await images.normalizeCover(raw);
+const COVER_FILE_NAME = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,119}\.(?:jpe?g|png|webp|gif|avif)$/i;
+
+/* Cover files the app may show or delete for a book. Every candidate is inside
+ * <userData>/covers: a cover_path restored from someone else's backup can
+ * point anywhere, and must never make "Remove from Library" delete that file. */
+function coverCandidates(book, safeId) {
   const coversDir = path.join(app.getPath('userData'), 'covers');
-  const filePath = path.join(coversDir, `${safeId}.jpg`);
-  await storage.writeFileAtomic(filePath, normalized.buffer);
-  if (db.getBookById(safeId)) {
-    db.setBookCover(safeId, { coverPath: filePath, coverStatus: 'generated' });
+  const names = [];
+  if (book && typeof book.cover_path === 'string' && book.cover_path) {
+    names.push(book.cover_path.split(/[\\/]/).pop());
   }
-  return filePath;
-});
+  if (book && /^[0-9a-f]{64}$/.test(book.content_hash || '')) names.push(book.content_hash + '.jpg');
+  names.push(safeId + '.jpg'); // legacy per-id covers
+  const out = [];
+  for (const name of names) {
+    if (!COVER_FILE_NAME.test(name)) continue;
+    const candidate = path.join(coversDir, name);
+    if (security.isInsideDir(coversDir, candidate) && !out.includes(candidate)) out.push(candidate);
+  }
+  return out;
+}
 
 handle('get-cover-path', async (event, id) => {
   const safeId = sanitizeBookId(id);
   if (!safeId) return null;
-  const book = db.getBookById(safeId);
-  const candidates = [];
-  if (book && book.cover_path) candidates.push(book.cover_path);
-  candidates.push(path.join(app.getPath('userData'), 'covers', `${safeId}.jpg`));
-  for (const candidate of candidates) {
+  for (const candidate of coverCandidates(db.getBookById(safeId), safeId)) {
     try {
       if (fs.statSync(candidate).isFile()) return candidate;
     } catch (e) {
@@ -411,10 +393,7 @@ handle('delete-cover', async (event, id) => {
   const safeId = sanitizeBookId(id);
   if (!safeId) return;
   const book = db.getBookById(safeId);
-  const candidates = [];
-  if (book && book.cover_path) candidates.push(book.cover_path);
-  candidates.push(path.join(app.getPath('userData'), 'covers', `${safeId}.jpg`));
-  for (const candidate of candidates) {
+  for (const candidate of coverCandidates(book, safeId)) {
     try {
       if (fs.existsSync(candidate)) fs.unlinkSync(candidate);
     } catch (e) {
@@ -424,30 +403,15 @@ handle('delete-cover', async (event, id) => {
   if (book) db.setBookCover(safeId, { coverPath: null, coverStatus: 'none' });
 });
 
-handle('read-file', async (event, filePath) => {
-  return readBookFile(filePath, 'utf8').data;
-});
-
 handle('read-file-buffer', async (event, filePath) => {
   return readBookFile(filePath).data;
-});
-
-handle('read-file-base64', async (event, filePath) => {
-  return readBookFile(filePath, 'base64').data;
-});
-
-handle('read-text-file', async (event, filePath) => {
-  return readBookFile(filePath, 'utf8').data;
 });
 
 // ============================================================
 // DB IPC (was wrongly required in renderer before)
 // ============================================================
 
-// Books
-handle('db-add-book', async (event, book) => {
-  db.addBook(book);
-});
+// Books (rows are only ever created by the import pipeline and backup restore)
 handle('db-get-books', async () => db.getBooks());
 handle('db-get-books-query', async (event, query) => {
   if (typeof query !== 'string' || !query.trim()) return db.getBooks();
@@ -544,35 +508,59 @@ handle('copy-book-hash', async (event, id) => {
   }
 });
 handle('db-delete-book', async (event, id) => db.deleteBook(id));
-handle('db-get-books-count', async () => db.getBookCount());
 
-// Shelfs
-handle('db-add-shelf', async (event, name) => db.addShelf(name));
+// Payload objects are destructured inside the handlers, so a missing argument
+// is a clear rejection instead of a TypeError thrown before any check runs.
+function payloadOf(value) {
+  return security.isPlainObject(value) ? value : {};
+}
+
+function requireText(value, label, max = 100000) {
+  if (typeof value !== 'string' || !value.trim() || value.length > max) {
+    throw new Error(label + ' is missing or too long');
+  }
+  return value;
+}
+
+// Shelves
+handle('db-add-shelf', async (event, name) => {
+  const clean = typeof name === 'string' ? name.trim() : '';
+  if (!clean || clean.length > 80) throw new Error('Enter a shelf name of 1 to 80 characters');
+  return db.addShelf(clean);
+});
 handle('db-get-shelfs', async () => db.getShelfs());
-handle('db-get-shelf-books', async (event, shelfId) => db.getShelfBooks(shelfId));
 handle('db-get-shelfs-with-books', async (event, limit) =>
   db.getShelfsWithBooks(security.sanitizeShelfPreviewLimit(limit))
 );
-handle('db-add-book-to-shelf', async (event, { bookId, shelfId }) =>
-  db.addBookToShelf(bookId, shelfId)
-);
-handle('db-remove-book-from-shelf', async (event, { bookId, shelfId }) =>
-  db.removeBookFromShelf(bookId, shelfId)
-);
+handle('db-add-book-to-shelf', async (event, payload) => {
+  const { bookId, shelfId } = payloadOf(payload);
+  return db.addBookToShelf(bookId, shelfId);
+});
+handle('db-remove-book-from-shelf', async (event, payload) => {
+  const { bookId, shelfId } = payloadOf(payload);
+  return db.removeBookFromShelf(bookId, shelfId);
+});
 handle('db-delete-shelf', async (event, id) => db.deleteShelf(id));
 
 // Quotes
-handle('db-add-quote', async (event, { bookId, text, location }) =>
-  db.addQuote(bookId, text, location)
-);
-handle('db-get-quotes', async (event, bookId) => db.getQuotes(bookId));
+handle('db-add-quote', async (event, payload) => {
+  const { bookId, text, location } = payloadOf(payload);
+  return db.addQuote(bookId, requireText(text, 'Quote text'), location);
+});
 handle('db-get-all-quotes', async () => db.getAllQuotes());
 handle('db-delete-quote', async (event, id) => db.deleteQuote(id));
 
 // Annotations
-handle('db-add-annotation', async (event, { bookId, text, type, location, note }) =>
-  db.addAnnotation(bookId, text, type, location, note)
-);
+handle('db-add-annotation', async (event, payload) => {
+  const { bookId, text, type, location, note } = payloadOf(payload);
+  return db.addAnnotation(
+    bookId,
+    requireText(text, 'Highlighted text'),
+    type === 'note' ? 'note' : 'highlight',
+    location,
+    note
+  );
+});
 handle('db-get-annotations', async (event, bookId) => db.getAnnotations(bookId));
 handle('db-get-all-annotations', async () => db.getAllAnnotations());
 handle('db-delete-annotation', async (event, id) => db.deleteAnnotation(id));
@@ -580,9 +568,11 @@ handle('db-delete-annotation', async (event, id) => db.deleteAnnotation(id));
 // Stats
 handle('db-get-stats', async () => db.getStats());
 handle('db-get-reading-activity', async (event, days) => db.getReadingActivity(days));
-handle('db-upsert-reading-session', async (event, { bookId, seconds }) =>
-  db.upsertReadingSession(bookId, seconds)
-);
+// Adds the seconds to both the day bucket and the book's total (see database.js).
+handle('db-upsert-reading-session', async (event, payload) => {
+  const { bookId, seconds } = payloadOf(payload);
+  return db.upsertReadingSession(security.asBookId(bookId), seconds);
+});
 
 // ============================================================
 // PREFERENCES (SQLite Settings table via IPC)
@@ -907,18 +897,9 @@ handle('open-path', async (event, target) => {
   return error ? { success: false, error } : { success: true };
 });
 
-handle('show-item-in-folder', async (event, filePath) => {
-  const resolved = resolveBookFilePath(filePath);
-  if (!resolved) return { success: false, error: 'blocked-path' };
-  shell.showItemInFolder(resolved);
-  return { success: true };
-});
-
 // ============================================================
 // APP META
 // ============================================================
-
-handle('get-user-data-path', async () => app.getPath('userData'));
 
 handle('get-startup-status', async () => startupStatus);
 
@@ -1070,24 +1051,6 @@ function comicMimeFor(name) {
   return COMIC_MIME[ext] || 'application/octet-stream';
 }
 
-handle('comic-get-pages', async (event, filePath) => {
-  const opened = openComicArchive(filePath);
-  if (!opened) return [];
-  const pages = [];
-  let total = 0;
-  for (const entry of opened.files) {
-    const read = opened.archive.readEntry(entry.name, {
-      maxBytes: MAX_COMIC_PAGE_BYTES,
-      ratioCap: 200
-    });
-    if (!read.ok) continue;
-    if (total + read.data.length > MAX_COMIC_TOTAL_BYTES) break;
-    total += read.data.length;
-    pages.push(`data:${comicMimeFor(entry.name)};base64,${read.data.toString('base64')}`);
-  }
-  return pages;
-});
-
 handle('comic-get-page-base64', async (event, payload) => {
   if (!security.isPlainObject(payload)) return null;
   const index = Number(payload.index);
@@ -1181,21 +1144,3 @@ handle('mobi-get-text', async (event, filePath) => {
   }
 });
 
-// ============================================================
-// PDF EXTRACTION
-// ============================================================
-
-handle('pdf-get-text', async (event, filePath) => {
-  const resolved = resolveBookFilePath(filePath);
-  if (!resolved) return { success: false, error: 'File is not available', code: 'pdf_error' };
-  try {
-    const result = await pdf.extractPdfText(resolved); // resilient parser; broken XRefs recovered
-    return { success: true, text: result.text, pages: result.pages };
-  } catch (e) {
-    return { success: false, error: 'Could not read PDF', code: e.code || 'pdf_error' };
-  }
-});
-
-handle('pdf-get-base64', async (event, filePath) => {
-  return readBookFile(filePath, 'base64').data;
-});

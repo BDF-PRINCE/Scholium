@@ -219,6 +219,11 @@ function groupIntoChunks(nodes, container) {
   return made;
 }
 
+// Split one long <pre> into inline <span> chunks inside that same <pre>. Spans
+// do not break lines, so the text reads exactly as before wherever a cut falls;
+// separate block <pre> chunks forced a line break every ~4000 characters,
+// mid-word and mid-sentence. Cuts prefer whitespace and never split a
+// surrogate pair (emoji and other astral characters).
 function splitPreIntoChunks(pre) {
   const text = pre.textContent || '';
   const total = text.length;
@@ -227,16 +232,24 @@ function splitPreIntoChunks(pre) {
   const step = Math.ceil(total / approxChunks);
   const frag = document.createDocumentFragment();
   const made = [];
-  for (let i = 0; i < total; i += step) {
-    const chunk = document.createElement('pre');
+  let start = 0;
+  while (start < total) {
+    let end = Math.min(total, start + step);
+    if (end < total) {
+      const space = text.slice(Math.max(start + 1, end - 200), end).search(/\s\S*$/);
+      if (space !== -1) end = Math.max(start + 1, end - 200) + space + 1;
+      const code = text.charCodeAt(end - 1);
+      if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+      if (end <= start) end = Math.min(total, start + step);
+    }
+    const chunk = document.createElement('span');
     chunk.className = 'reader-chunk';
-    const inline = pre.getAttribute('style');
-    if (inline) chunk.setAttribute('style', inline);
-    chunk.textContent = text.slice(i, i + step);
+    chunk.textContent = text.slice(start, end);
     frag.appendChild(chunk);
     made.push(chunk);
+    start = end;
   }
-  pre.parentNode.replaceChild(frag, pre);
+  pre.replaceChildren(frag);
   return made;
 }
 

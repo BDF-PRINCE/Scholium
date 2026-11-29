@@ -31,13 +31,40 @@ export function getLegacyPrefix(ann) {
 // offsets stay stable after other annotations have been painted.
 export function flatOffsetFor(container, node, offset) {
   const doc = container.ownerDocument || document;
+  if (node && node.nodeType === Node.TEXT_NODE && container.contains(node)) {
+    const walker = doc.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    let acc = 0;
+    for (let cur = walker.nextNode(); cur; cur = walker.nextNode()) {
+      if (cur === node) return acc + Math.min(offset, (cur.nodeValue || '').length);
+      acc += (cur.nodeValue || '').length;
+    }
+    return acc;
+  }
+  // A boundary between nodes (an element container, as a triple-click or a
+  // drag that ends in padding produces, or a point outside the container)
+  // sits after exactly the text nodes that precede it in document order.
+  // Treating it as "not found" used to return the container's full length,
+  // which stretched the anchor over the rest of the section.
+  let boundary = null;
+  try {
+    boundary = doc.createRange();
+    boundary.setStart(node, offset);
+  } catch (e) {
+    boundary = null;
+  }
   const walker = doc.createTreeWalker(container, NodeFilter.SHOW_TEXT);
   let acc = 0;
-  let cur = walker.nextNode();
-  while (cur) {
-    if (cur === node) return acc + Math.min(offset, (cur.nodeValue || '').length);
+  for (let cur = walker.nextNode(); cur; cur = walker.nextNode()) {
+    if (boundary) {
+      let position = -1;
+      try {
+        position = boundary.comparePoint(cur, 0);
+      } catch (e) {
+        boundary = null; // unrelated tree: keep the old end-of-container result
+      }
+      if (boundary && position >= 0) return acc;
+    }
     acc += (cur.nodeValue || '').length;
-    cur = walker.nextNode();
   }
   return acc;
 }

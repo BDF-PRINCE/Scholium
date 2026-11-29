@@ -18,10 +18,27 @@ const zlib = require('zlib');
 const yauzl = require('yauzl');
 const backup = require('../core/backup');
 
-const MAX_BOOK_BYTES = 512 * 1024 * 1024;
+// Book files have no fixed cap: import accepts books of any size, so a restore
+// must too. They are streamed to disk and bounded by the free-space check.
 const MAX_COVER_BYTES = 32 * 1024 * 1024;
 const MAX_BACKGROUND_BYTES = 512 * 1024 * 1024;
 const MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
+const FREE_SPACE_MARGIN = 256 * 1024 * 1024;
+
+/** Bytes free on the volume holding `dir`, or null when the OS cannot say. */
+async function freeBytes(dir) {
+  try {
+    const info = await fsp.statfs(dir);
+    return Number(info.bavail) * Number(info.bsize);
+  } catch (e) {
+    return null;
+  }
+}
+
+function formatBytes(n) {
+  const gib = n / (1024 * 1024 * 1024);
+  return gib >= 1 ? gib.toFixed(1) + ' GB' : Math.ceil(n / (1024 * 1024)) + ' MB';
+}
 
 function openZip(filePath) {
   return yauzl.openPromise(filePath, {
@@ -240,7 +257,6 @@ async function inspectBackup(filePath) {
     throw new Error('Backup file could not be read');
   }
   if (!stat.isFile()) throw new Error('Backup is not a file');
-  if (stat.size > backup.MAX_BACKUP_BYTES) throw new Error('Backup is too large');
 
   let zip;
   try {
@@ -254,7 +270,7 @@ async function inspectBackup(filePath) {
   let manifestText = null;
   let dbSize = -1;
   let dbHeader = null;
-  let totalUncompressed = 0;
+  let extractBytes = 0;
 
   try {
     await iterateEntries(zip, async (entry) => {
@@ -262,9 +278,8 @@ async function inspectBackup(filePath) {
         throw new Error('Backup contains too many files');
       }
       const info = validateEntry(entry);
-      totalUncompressed += Number(entry.uncompressedSize) || 0;
-      if (totalUncompressed > backup.MAX_TOTAL_UNCOMPRESSED) {
-        throw new Error('Backup expands beyond the allowed size');
+      if (info.kind !== 'other' && info.kind !== 'manifest' && !info.directory) {
+        extractBytes += Number(entry.uncompressedSize) || 0;
       }
       const key = info.name;
       if (info.kind !== 'other' && !info.directory) {
@@ -305,7 +320,12 @@ async function inspectBackup(filePath) {
     throw new Error('Backup database is not a SQLite file');
   }
 
-  return { manifest, entries, stat: { size: stat.size, mtimeMs: stat.mtimeMs } };
+  return {
+    manifest,
+    entries,
+    extractBytes,
+    stat: { size: stat.size, mtimeMs: stat.mtimeMs }
+  };
 }
 
 function countExtractable(entries) {
@@ -346,7 +366,9 @@ async function extractAll({ filePath, stagingDir, entryCount, onProgress }) {
       } else if (info.kind === 'book') {
         const ext = path.extname(info.name).toLowerCase();
         const temp = path.join(booksDir, '.book-' + done + '.part');
-        const result = await extractEntry(zip, entry, temp, MAX_BOOK_BYTES, { hash: true });
+        const result = await extractEntry(zip, entry, temp, Number.MAX_SAFE_INTEGER, {
+          hash: true
+        });
         const name = result.hash + ext;
         const target = path.join(booksDir, name);
         if (fs.existsSync(target)) {
@@ -402,24 +424,48 @@ function relinkRestored({ dataDir, db, bookFiles, manifest }) {
     const target = path.join(booksDir, entry.name);
     const updates = { path: target, location: target, managed: 1 };
     if (book.content_hash !== hash) updates.content_hash = hash;
+    // Count only rows that actually moved: a merge also walks the live books,
+    // most of which already point at this exact file.
+    const unchanged =
+      book.path === target && book.location === target && book.managed === 1 && !updates.content_hash;
+    if (unchanged) continue;
     if (db.updateBook(book.id, updates)) relinked++;
   }
   return relinked;
 }
 
+const COVER_FILE_NAME = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,119}\.(?:jpe?g|png|webp|gif|avif)$/i;
+
+// Point every row at a cover file inside this library. The stored cover_path
+// comes from the machine that made the backup: split on both separators (a
+// Windows path has no "/" for path.basename on Linux), then try the
+// content-addressed name and the legacy per-id name. A row whose cover is not
+// here loses the foreign path, so nothing acts on it and the cover backfill can
+// regenerate it.
 function relinkCovers({ dataDir, db }) {
   const coversDir = path.join(dataDir, 'covers');
   let relinked = 0;
   for (const book of db.getBooks()) {
-    const fromRow = book.cover_path ? path.join(coversDir, path.basename(book.cover_path)) : null;
-    const fallback = path.join(coversDir, book.id + '.jpg');
+    const names = [];
+    if (typeof book.cover_path === 'string' && book.cover_path) {
+      names.push(book.cover_path.split(/[\\/]/).pop());
+    }
+    if (backup.isContentHash(book.content_hash)) names.push(book.content_hash + '.jpg');
+    names.push(book.id + '.jpg');
     const live =
-      fromRow && fs.existsSync(fromRow) ? fromRow : fs.existsSync(fallback) ? fallback : null;
-    if (!live) continue;
+      names
+        .filter((name) => COVER_FILE_NAME.test(name))
+        .map((name) => path.join(coversDir, name))
+        .find((candidate) => fs.existsSync(candidate)) || null;
 
     const updates = {};
-    if (book.cover_path !== live) updates.cover_path = live;
-    if (!book.cover_status || book.cover_status === 'none') updates.cover_status = 'generated';
+    if (live) {
+      if (book.cover_path !== live) updates.cover_path = live;
+      if (!book.cover_status || book.cover_status === 'none') updates.cover_status = 'generated';
+    } else if (book.cover_path) {
+      updates.cover_path = null;
+      updates.cover_status = 'none';
+    }
     if (!Object.keys(updates).length) continue;
     if (db.updateBook(book.id, updates)) relinked++;
   }
@@ -498,6 +544,7 @@ async function applyReplace({ dataDir, db, stagingDir, dbBuffer, bookFiles, mani
 
 async function applyMerge({ dataDir, db, stagingDir, dbBuffer, bookFiles, manifest }) {
   const created = [];
+  let committed = false;
   try {
     for (const dir of ['books', 'covers', 'backgrounds']) {
       const staged = path.join(stagingDir, dir);
@@ -514,15 +561,19 @@ async function applyMerge({ dataDir, db, stagingDir, dbBuffer, bookFiles, manife
     }
 
     const merged = db.mergeFromBuffer(dbBuffer);
+    committed = true;
     db.clearImportJournal();
     const relinked = relinkRestored({ dataDir, db, bookFiles, manifest });
     const coversRelinked = relinkCovers({ dataDir, db });
     return Object.assign({}, merged, { relinked, coversRelinked });
   } catch (e) {
-    // A failed merge must not leave copied files behind: the live database is
-    // unchanged (or rolled back by sql.js), so the imported files are orphans.
-    for (const file of created) {
-      await fsp.unlink(file).catch(() => {});
+    // Before the merge commits, the live database is unchanged (its
+    // transaction rolls back), so the copied files are orphans and go. After
+    // it commits, the new rows already reference them: keep them.
+    if (!committed) {
+      for (const file of created) {
+        await fsp.unlink(file).catch(() => {});
+      }
     }
     throw e;
   }
@@ -542,6 +593,18 @@ async function importBackup({ dataDir, db, filePath, mode, onProgress }) {
 
   const info = await inspectBackup(filePath);
   const total = countExtractable(info.entries);
+
+  // Everything is staged under <dataDir> first; a merge then copies the new
+  // files once more before the staging folder is removed.
+  const needed = info.extractBytes * (mode === 'merge' ? 2 : 1) + FREE_SPACE_MARGIN;
+  const free = await freeBytes(dataDir);
+  if (free !== null && free < needed) {
+    throw new Error(
+      `Not enough disk space to restore this backup: it needs about ${formatBytes(needed)}, ` +
+        `and ${formatBytes(free)} is free.`
+    );
+  }
+
   if (typeof onProgress === 'function') {
     onProgress({ phase: 'import', stage: 'preparing', done: 0, total });
   }
@@ -601,7 +664,6 @@ module.exports = {
   relinkRestored,
   relinkCovers,
   validateEntry,
-  MAX_BOOK_BYTES,
   MAX_COVER_BYTES,
   MAX_BACKGROUND_BYTES
 };

@@ -24,6 +24,9 @@ import {
 } from './reader-style.js';
 import { navigateTo } from './app.js';
 
+// books.format values that render as text (see utils/metadata.getFormat).
+const TEXT_FORMATS = ['epub', 'text', 'mobi', 'azw3', 'fb2'];
+
 function friendlyError(error) {
   const message = (error && error.message) || String(error || 'Unknown error');
   return message.replace(/^Error invoking remote method '[^']+':\s*/, '').replace(/^Error:\s*/, '');
@@ -271,10 +274,12 @@ async function renderSettings(container) {
       parseInt(/** @type {HTMLInputElement} */ (e.target).value, 10) || 16
     );
     sizeInput.value = String(px);
-    // Default size: apply to all per-format keys so new books pick it up
-    await ipc.settingSet('readerFontSize.epub', String(px));
-    await ipc.settingSet('readerFontSize.text', String(px));
-    await ipc.settingSet('readerFontSize.pdf', String(px));
+    // Default size: apply to every per-format key the reader looks up
+    // (readerFontSize.<books.format>). PDFs and comics draw page images and
+    // have no font size, so they get none.
+    for (const format of TEXT_FORMATS) {
+      await ipc.settingSet('readerFontSize.' + format, String(px));
+    }
     applyReaderFontSize(px, null);
   });
   reading.appendChild(row('Default font size (px)', sizeInput));

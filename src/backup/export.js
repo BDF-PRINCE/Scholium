@@ -4,8 +4,9 @@
  *
  * The inventory is built first (books, covers, backgrounds and their counts),
  * then every file is streamed from disk straight into the archive. Only the
- * SQLite database is handed to archiver as a buffer, because sql.js keeps it
- * in memory and the flushed file is already the canonical copy.
+ * SQLite database is handed to archiver as a buffer: a snapshot of the
+ * in-memory sql.js database taken with the inventory, so a save that rewrites
+ * scholium.db while the archive is written cannot tear the copy.
  */
 
 const fs = require('fs');
@@ -171,6 +172,7 @@ async function exportBackup({ dataDir, db, appVersion, filePath, onProgress }) {
     counts,
     books: manifestBooks
   });
+  const dbSnapshot = db.exportBytes();
 
   const tempPath = filePath + '.part';
   await discard(tempPath);
@@ -186,7 +188,12 @@ async function exportBackup({ dataDir, db, appVersion, filePath, onProgress }) {
     output.on('error', reject);
     archive.on('error', reject);
     archive.on('warning', (err) => {
-      if (err && err.code === 'ENOENT') return reject(err);
+      // A cover or background removed while the export runs is skipped (archiver
+      // reports ENOENT); any other warning means the archive is incomplete.
+      if (err && err.code === 'ENOENT') {
+        console.warn('Backup export skipped a file that disappeared:', err.message);
+        return;
+      }
       reject(err);
     });
   });
@@ -198,7 +205,7 @@ async function exportBackup({ dataDir, db, appVersion, filePath, onProgress }) {
   archive.pipe(output);
 
   try {
-    archive.file(db.getDbFilePath(), { name: backup.DB_ENTRY });
+    archive.append(dbSnapshot, { name: backup.DB_ENTRY });
     for (const cover of coverFiles) archive.file(cover.source, { name: cover.name });
     for (const background of backgroundFiles) {
       archive.file(background.source, { name: background.name });

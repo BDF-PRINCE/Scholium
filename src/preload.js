@@ -3,36 +3,22 @@ const { contextBridge, ipcRenderer, webFrame, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('electron', {
   // ===== Import =====
   importBooks: () => ipcRenderer.invoke('import-books'),
-  importFolder: () => ipcRenderer.invoke('import-folder'),
-  importBooksRun: (filePaths) => ipcRenderer.invoke('import-books-run', filePaths),
+  importBooksRun: (filePaths, batchId) =>
+    ipcRenderer.invoke('import-books-run', filePaths, batchId),
   onImportProgress: (cb) => {
     const listener = (event, data) => cb(data);
     ipcRenderer.on('import-progress', listener);
     return () => ipcRenderer.removeListener('import-progress', listener);
   },
 
-  // ===== Metadata Extraction =====
-  metadataExtractPending: (options) => ipcRenderer.invoke('metadata-extract-pending', options),
-  metadataPendingCount: () => ipcRenderer.invoke('metadata-pending-count'),
-  onMetadataExtractProgress: (cb) => {
-    const listener = (event, data) => cb(data);
-    ipcRenderer.on('metadata-extract-progress', listener);
-    return () => ipcRenderer.removeListener('metadata-extract-progress', listener);
-  },
-
   // ===== Covers =====
-  saveCover: (data) => ipcRenderer.invoke('save-cover', data),
   getCoverPath: (id) => ipcRenderer.invoke('get-cover-path', id),
   deleteCover: (id) => ipcRenderer.invoke('delete-cover', id),
 
   // ===== File Reading =====
-  readFile: (filePath) => ipcRenderer.invoke('read-file', filePath),
   readFileBuffer: (filePath) => ipcRenderer.invoke('read-file-buffer', filePath),
-  readFileBase64: (filePath) => ipcRenderer.invoke('read-file-base64', filePath),
-  readTextFile: (filePath) => ipcRenderer.invoke('read-text-file', filePath),
 
   // ===== DB: Books =====
-  dbAddBook: (book) => ipcRenderer.invoke('db-add-book', book),
   dbGetBooks: () => ipcRenderer.invoke('db-get-books'),
   dbGetBooksQuery: (query) => ipcRenderer.invoke('db-get-books-query', query),
   dbGetBooksByStatus: (status) => ipcRenderer.invoke('db-get-books-by-status', status),
@@ -46,12 +32,10 @@ contextBridge.exposeInMainWorld('electron', {
   showBookInFolder: (id, kind) => ipcRenderer.invoke('show-book-in-folder', { id, kind }),
   copyBookHash: (id) => ipcRenderer.invoke('copy-book-hash', id),
   dbDeleteBook: (id) => ipcRenderer.invoke('db-delete-book', id),
-  dbGetBooksCount: () => ipcRenderer.invoke('db-get-books-count'),
 
-  // ===== DB: Shelfs =====
+  // ===== DB: Shelves =====
   dbAddShelf: (name) => ipcRenderer.invoke('db-add-shelf', name),
   dbGetShelfs: () => ipcRenderer.invoke('db-get-shelfs'),
-  dbGetShelfBooks: (shelfId) => ipcRenderer.invoke('db-get-shelf-books', shelfId),
   dbGetShelfsWithBooks: (limit) => ipcRenderer.invoke('db-get-shelfs-with-books', limit),
   dbAddBookToShelf: (bookId, shelfId) =>
     ipcRenderer.invoke('db-add-book-to-shelf', { bookId, shelfId }),
@@ -59,7 +43,7 @@ contextBridge.exposeInMainWorld('electron', {
     ipcRenderer.invoke('db-remove-book-from-shelf', { bookId, shelfId }),
   dbDeleteShelf: (id) => ipcRenderer.invoke('db-delete-shelf', id),
 
-  // ===== DB: Stats =====
+  // ===== DB: Reading activity =====
   dbGetReadingActivity: (days) => ipcRenderer.invoke('db-get-reading-activity', days),
   dbUpsertReadingSession: (bookId, seconds) =>
     ipcRenderer.invoke('db-upsert-reading-session', { bookId, seconds }),
@@ -67,7 +51,6 @@ contextBridge.exposeInMainWorld('electron', {
   // ===== DB: Quotes =====
   dbAddQuote: (bookId, text, location) =>
     ipcRenderer.invoke('db-add-quote', { bookId, text, location }),
-  dbGetQuotes: (bookId) => ipcRenderer.invoke('db-get-quotes', bookId),
   dbGetAllQuotes: () => ipcRenderer.invoke('db-get-all-quotes'),
   dbDeleteQuote: (id) => ipcRenderer.invoke('db-delete-quote', id),
 
@@ -80,6 +63,11 @@ contextBridge.exposeInMainWorld('electron', {
 
   // ===== DB: Stats =====
   dbGetStats: () => ipcRenderer.invoke('db-get-stats'),
+  onDbPersistError: (cb) => {
+    const listener = (event, data) => cb(data);
+    ipcRenderer.on('db-persist-error', listener);
+    return () => ipcRenderer.removeListener('db-persist-error', listener);
+  },
 
   // ===== Settings (SQLite-backed) =====
   settingSet: (key, value) => ipcRenderer.invoke('setting-set', { key, value }),
@@ -116,14 +104,14 @@ contextBridge.exposeInMainWorld('electron', {
   // ===== Shell / External =====
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
   openPath: (filePath) => ipcRenderer.invoke('open-path', filePath),
-  showItemInFolder: (filePath) => ipcRenderer.invoke('show-item-in-folder', filePath),
+  clipboardWriteText: (text) => ipcRenderer.invoke('clipboard-write-text', text),
 
   // ===== App Meta =====
   setZoomFactor: (factor) => {
-    webFrame.setZoomFactor(factor);
+    const value = Number(factor);
+    if (Number.isFinite(value) && value >= 0.25 && value <= 5) webFrame.setZoomFactor(value);
   },
   getLibraryFolder: () => ipcRenderer.invoke('get-library-folder'),
-  getUserDataPath: () => ipcRenderer.invoke('get-user-data-path'),
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
   exportData: () => ipcRenderer.invoke('export-data'),
   pickBackup: () => ipcRenderer.invoke('pick-backup'),
@@ -136,7 +124,6 @@ contextBridge.exposeInMainWorld('electron', {
   },
 
   // ===== Comic =====
-  comicGetPages: (filePath) => ipcRenderer.invoke('comic-get-pages', filePath),
   comicGetPageBase64: (filePath, index) =>
     ipcRenderer.invoke('comic-get-page-base64', { filePath, index }),
   comicGetPageCount: (filePath) => ipcRenderer.invoke('comic-get-page-count', filePath),
@@ -146,11 +133,7 @@ contextBridge.exposeInMainWorld('electron', {
   epubReadImage: (epubPath, imagePath) =>
     ipcRenderer.invoke('epub-read-image', { epubPath, imagePath }),
 
-  // ===== MOBI/AZW3 =====
+  // ===== MOBI/AZW and FB2 text =====
   mobiGetText: (filePath) => ipcRenderer.invoke('mobi-get-text', filePath),
-  fb2GetText: (filePath) => ipcRenderer.invoke('fb2-get-text', filePath),
-
-  // ===== PDF =====
-  pdfGetText: (filePath) => ipcRenderer.invoke('pdf-get-text', filePath),
-  pdfGetBase64: (filePath) => ipcRenderer.invoke('pdf-get-base64', filePath)
+  fb2GetText: (filePath) => ipcRenderer.invoke('fb2-get-text', filePath)
 });

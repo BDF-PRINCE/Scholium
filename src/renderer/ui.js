@@ -61,6 +61,23 @@ export function showModal(title, bodyHTML, onConfirm) {
   };
 }
 
+// ===== Body-level menus =====
+// Card menus and custom dropdown menus are appended to <body> so they are never
+// clipped, and each records the element that owns it in `_owner`. Take a
+// snapshot before a page or grid is re-rendered and reap it afterwards: menus
+// whose owner is no longer in the document are removed, so re-renders (and
+// every search keystroke) do not pile up hidden menus and their observers.
+export function snapshotBodyMenus() {
+  return Array.from(document.querySelectorAll('.custom-dropdown-menu, .dropdown-menu'));
+}
+
+export function reapDetachedMenus(snapshot) {
+  for (const menu of snapshot || []) {
+    const owner = /** @type {any} */ (menu)._owner;
+    if (owner && !owner.isConnected) menu.remove();
+  }
+}
+
 // ===== Custom Themed Accessible Dropdown =====
 export function createCustomDropdown({
   options = [],
