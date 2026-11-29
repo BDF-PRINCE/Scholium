@@ -8,7 +8,9 @@ import {
   getLegacyPrefix,
   flatOffsetFor,
   serializeSelectionAnchor as serializeAnchorPayload,
-  rangeFromAnchor
+  rangeFromAnchor,
+  containerSignature,
+  anchorMatchesSignature
 } from './annotations-anchor.mjs';
 
 // ===== Annotations: in-memory cache + apply to visible text layer =====
@@ -236,12 +238,19 @@ function getSelectionPrefix(range) {
   }
 }
 
-// Flat [s, e) range of an annotation in the container text stream. Prefers the
-// stored anchor; falls back to the union of its painted marks (legacy rows).
-function annotationFlatRange(container, ann) {
+// Flat [s, e) range of an annotation in the container text stream. The stored
+// anchor is used only when it was captured in this container (same text length
+// and fingerprint); offsets from another EPUB chapter would point at unrelated
+// text here. Otherwise the union of the marks painted in this container is used
+// (legacy rows, and EPUB marks painted from their CFI). Null means the
+// annotation is not in this container. Pass `signature` (containerSignature)
+// when checking many annotations against one container.
+function annotationFlatRange(container, ann, signature) {
   if (!container || !ann) return null;
   const anchor = parseAnchor(ann);
-  if (anchor) return { s: anchor.s, e: anchor.e };
+  if (anchor && anchorMatchesSignature(anchor, signature || containerSignature(container))) {
+    return { s: anchor.s, e: anchor.e };
+  }
   let marks = [];
   try {
     marks = Array.from(container.querySelectorAll(`mark[data-ann-id="${ann.id}"]`));

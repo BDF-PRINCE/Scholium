@@ -69,6 +69,24 @@ function fingerprintOf(flat) {
   return flat.text.slice(0, 48) + '|' + flat.text.slice(-48);
 }
 
+function signatureOf(flat) {
+  return { len: flat.length, f: fingerprintOf(flat) };
+}
+
+/** Text length and fingerprint of a container: what an anchor captured in it
+ * carries. Compute it once and pass it to anchorMatchesSignature when checking
+ * many annotations against the same container, so its text is walked once. */
+export function containerSignature(container) {
+  return signatureOf(collectTextNodes(container));
+}
+
+/** Stored offsets mean something only in the container they were captured in.
+ * EPUB renders one section per document, so an anchor from another chapter (or
+ * from text that has changed since) must never be read against this one. */
+export function anchorMatchesSignature(anchor, signature) {
+  return !!anchor && !!signature && anchor.len === signature.len && anchor.f === signature.f;
+}
+
 // Serialize the live selection as a DOM anchor (offsets into the container text
 // stream) plus a cheap section fingerprint so anchors from a different section
 // are not replayed against the wrong content. `prefix` and `cfi` are optional
@@ -98,8 +116,7 @@ export function serializeSelectionAnchor(range, container, extras = {}) {
 export function rangeFromAnchor(container, anchor) {
   const doc = container.ownerDocument || document;
   const flat = collectTextNodes(container);
-  if (anchor.len !== flat.length) return null;
-  if (fingerprintOf(flat) !== anchor.f) return null;
+  if (!anchorMatchesSignature(anchor, signatureOf(flat))) return null;
   if (anchor.s >= anchor.e || anchor.e > flat.length) return null;
 
   const startSeg = flat.nodes.find((n) => n.start <= anchor.s && anchor.s < n.end);

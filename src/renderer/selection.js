@@ -3,7 +3,11 @@
 import { ipc } from './ipc.js';
 import { showToast, showModal } from './ui.js';
 import { appState } from './state.js';
-import { getFlatSelectionRange } from './annotations-anchor.mjs';
+import {
+  getFlatSelectionRange,
+  containerSignature,
+  anchorMatchesSignature
+} from './annotations-anchor.mjs';
 import {
   refreshAnnotationsCache,
   applyAnnotations,
@@ -165,8 +169,11 @@ function onContextMenu(e) {
   const layer = appState.readerTextLayer;
   if (layer && range) {
     const sel = getFlatSelectionRange(layer, range);
+    // The cache holds every annotation of the book; only those in this section
+    // may be offered for Unhighlight or absorbed (and deleted) by a Highlight.
+    const signature = containerSignature(layer);
     for (const ann of appState.annotationsCache) {
-      const ar = annotationFlatRange(layer, ann);
+      const ar = annotationFlatRange(layer, ann, signature);
       if (!ar || ar.e <= ar.s) continue;
       if (sel.s >= ar.s && sel.e <= ar.e) unhighlightId = ann.id;
       else if (ar.s >= sel.s && ar.e <= sel.e) absorbIds.push(ann.id);
@@ -419,8 +426,17 @@ async function unhighlightSelectionPortion(annId, selAnchorRaw) {
     return;
   }
 
-  const annRange = annotationFlatRange(layer, ann);
+  const signature = containerSignature(layer);
+  const annRange = annotationFlatRange(layer, ann, signature);
   const sel = parseAnchor({ page_or_location: selAnchorRaw });
+
+  // Both ranges must be offsets into this section's current text. If either
+  // belongs elsewhere (the reader moved on after the menu opened), cutting
+  // would rewrite the highlight with unrelated text, so leave it untouched.
+  if (!annRange || (sel && !anchorMatchesSignature(sel, signature))) {
+    showToast('The page changed; select the text again to remove the highlight');
+    return;
+  }
 
   const removeWhole = async () => {
     await ipc.dbDeleteAnnotation(annId);
@@ -429,7 +445,7 @@ async function unhighlightSelectionPortion(annId, selAnchorRaw) {
     showToast('Highlight removed');
   };
 
-  if (!annRange || !sel) {
+  if (!sel) {
     await removeWhole();
     return;
   }
