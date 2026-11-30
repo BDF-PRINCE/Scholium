@@ -37,7 +37,7 @@ import {
 } from './pages.js';
 import { renderSettings } from './settings-page.js';
 import { renderStats } from './stats-page.js';
-import { setupImport } from './import-ui.js';
+import { setupImport, importOpenedFiles } from './import-ui.js';
 import { initSupportPopup } from './support-popup.js';
 import { installGlobalErrorHandlers, reportError } from './errors.js';
 import { renderEpub, hasRendition, destroyEpub } from './reader/epub.js';
@@ -177,6 +177,8 @@ async function loadAppData() {
     });
   }
   await navigateTo('home');
+  // A book the OS opened Scholium with (it waited in main while the app started).
+  await importOpenedFiles();
 }
 
 async function retryStartup() {

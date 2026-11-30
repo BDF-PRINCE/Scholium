@@ -1,6 +1,6 @@
 {
   "name": "scholium",
-  "version": "0.1.0",
+  "version": "0.2.2",
   "description": "An offline-first desktop ebook library and reader for Windows and Linux",
   "desktopName": "scholium.desktop",
   "homepage": "https://github.com/BDF-PRINCE/Scholium",

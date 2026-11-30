@@ -10,6 +10,12 @@ contextBridge.exposeInMainWorld('electron', {
     ipcRenderer.on('import-progress', listener);
     return () => ipcRenderer.removeListener('import-progress', listener);
   },
+  takeOpenedFiles: () => ipcRenderer.invoke('take-opened-files'),
+  onOpenedFiles: (cb) => {
+    const listener = () => cb();
+    ipcRenderer.on('opened-files', listener);
+    return () => ipcRenderer.removeListener('opened-files', listener);
+  },
 
   // ===== Covers =====
   getCoverPath: (id) => ipcRenderer.invoke('get-cover-path', id),

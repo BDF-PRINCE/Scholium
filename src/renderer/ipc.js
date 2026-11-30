@@ -16,6 +16,8 @@ const METHODS = [
   'importBooks',
   'importBooksRun',
   'onImportProgress',
+  'takeOpenedFiles',
+  'onOpenedFiles',
   // Covers
   'getCoverPath',
   'deleteCover',

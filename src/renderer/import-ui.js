@@ -13,6 +13,17 @@ function setupImport() {
     if (!files.length) return;
     await importBooks(files);
   });
+  // Books the OS hands over while the app is already running.
+  ipc.onOpenedFiles(() => importOpenedFiles());
+}
+
+// Books the OS asked Scholium to open: imported like a pick or a drop, then
+// shown in All Books (Home only lists the most-read books).
+async function importOpenedFiles() {
+  const files = await ipc.takeOpenedFiles();
+  if (!files || !files.length) return;
+  await importBooks(files);
+  await navigateTo('all-books');
 }
 
 async function importBooks(filePaths) {
@@ -96,4 +107,4 @@ async function importBooks(filePaths) {
   await navigateTo(appState.currentPage);
 }
 
-export { setupImport, importBooks };
+export { setupImport, importBooks, importOpenedFiles };

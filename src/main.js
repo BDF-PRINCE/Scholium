@@ -15,11 +15,12 @@ const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (event, argv, workingDirectory) => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
     }
+    queueOpenedFiles(argv, workingDirectory);
   });
 }
 
@@ -173,6 +174,29 @@ function resolveImportSource(filePath) {
   return candidate;
 }
 
+// Books the OS hands over ("Open with Scholium", a double-click, a second launch
+// with file arguments) wait here until the renderer takes them, so one that
+// arrives while the app is still starting is not lost. Only a book extension
+// is checked: import-books-run validates the rest and reports what it skips.
+const openedFiles = [];
+function queueOpenedFiles(argv, cwd) {
+  for (const arg of argv) {
+    let candidate;
+    try {
+      // Linux desktop entries pass file:// URIs (%U); the rest are plain paths.
+      candidate = arg.startsWith('file://') ? fileURLToPath(arg) : path.resolve(cwd, arg);
+    } catch (e) {
+      continue;
+    }
+    if (security.isKnownBookExtension(candidate) && !openedFiles.includes(candidate)) {
+      openedFiles.push(candidate);
+    }
+  }
+  if (openedFiles.length && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('opened-files');
+  }
+}
+
 // Startup can fail (corrupt database, unwritable data folder). The window is
 // still created so the UI can explain the problem and offer a retry instead of
 // leaving the user with no window at all.
@@ -244,6 +268,7 @@ app.whenReady().then(async () => {
     })
     .catch((e) => console.error('Background orphan cleanup failed:', e.message));
 
+  queueOpenedFiles(process.argv, process.cwd());
   createWindow();
   runStartupMaintenance();
 });
@@ -377,6 +402,8 @@ async function exclusiveLibraryOperation(label, fn) {
 }
 
 const MAX_IMPORT_FILES = 5000;
+
+handle('take-opened-files', async () => openedFiles.splice(0));
 
 // Full import pipeline (hash -> parse -> cover -> managed copy -> DB transaction).
 // Progress events carry the renderer's batch id, and the summary lists the
