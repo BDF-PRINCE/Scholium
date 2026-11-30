@@ -612,15 +612,9 @@ async function importFiles(filePaths, options = {}) {
   summary.failures = results
     .filter((r) => r && r.status === 'failed')
     .map((r) => ({ path: r.path, code: r.code, error: r.error }));
-
-  // After a batch with failures, remove any complete-but-unreferenced assets it left behind.
-  if (summary.failed > 0) {
-    try {
-      summary.orphans = await sweepOrphanedAssets(root);
-    } catch (e) {
-      summary.orphans = { books: 0, covers: 0, error: e.message };
-    }
-  }
+  // No orphan sweep here: it skips files younger than a day, so it could never
+  // reach this batch's leftovers. The startup sweep (reconcileImports) takes
+  // them once they are old enough to be safe.
   return summary;
 }
 
@@ -901,8 +895,8 @@ async function extractPendingBooks(root, options = {}) {
         type: 'extract-progress',
         done: Math.min(i + batch.length, rows.length),
         total: rows.length,
-        ok: summary.ok,
-        error: summary.error
+        ok: counters.ok,
+        error: counters.error
       });
       // Yield the loop between batches so IPC/timers stay responsive.
       await new Promise((resolve) => setImmediate(resolve));

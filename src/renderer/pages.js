@@ -355,7 +355,7 @@ async function showShelfPicker(bookId) {
   showModal(
     'Add to Shelf',
     `
-    ${shelfOptions || '<p>No shelfs yet. Create one from the Shelfs page.</p>'}
+    ${shelfOptions || '<p>No shelves yet. Create one from the Shelves page.</p>'}
     <div style="margin-top:12px;">
       <input class="modal-input" id="newShelfName" placeholder="New shelf name..." style="margin-bottom:8px;">
       <button class="modal-btn modal-btn-primary" id="createShelfBtn" style="font-size:12px;padding:5px 12px;">+ Create Shelf</button>
@@ -819,7 +819,7 @@ async function renderShelfs(container) {
   const header = document.createElement('div');
   header.className = 'page-header';
   header.innerHTML = sanitizeAppHtml(
-    `<div class="page-title">Shelfs</div><div class="page-subtitle"><span id="shelfCountLabel">${shelfList.length} shelf(s)</span></div>`
+    `<div class="page-title">Shelves</div><div class="page-subtitle"><span id="shelfCountLabel">${shelfList.length} shelf(s)</span></div>`
   );
   container.appendChild(header);
 
@@ -830,8 +830,8 @@ async function renderShelfs(container) {
   const searchInput = document.createElement('input');
   searchInput.className = 'shelf-search';
   searchInput.type = 'search';
-  searchInput.placeholder = 'Search shelfs...';
-  searchInput.setAttribute('aria-label', 'Search shelfs');
+  searchInput.placeholder = 'Search shelves...';
+  searchInput.setAttribute('aria-label', 'Search shelves');
 
   const selectBtn = document.createElement('button');
   selectBtn.className = 'import-btn shelf-select-btn';
@@ -995,19 +995,21 @@ async function renderShelfs(container) {
     showModal(
       'New Shelf',
       `<p>Create a new shelf. You can add books to it from any book's ⋮ menu.</p><input class="modal-input" id="newShelfNameInput" placeholder="Shelf name..." maxlength="80" style="margin-top:10px;">`,
-      async () => {
+      () => {
         const input = /** @type {HTMLInputElement | null} */ (
           document.getElementById('newShelfNameInput')
         );
         const name = input ? input.value.trim() : '';
         if (!name) {
           showToast('Shelf name required');
-          return false;
+          return false; // synchronous, so the dialog stays open for the name
         }
-        await ipc.dbAddShelf(name);
-        await refreshBookList();
-        await renderShelfs(container);
-        showToast('Shelf created');
+        (async () => {
+          await ipc.dbAddShelf(name);
+          await refreshBookList();
+          await renderShelfs(container);
+          showToast('Shelf created');
+        })().catch(() => showToast('Could not create the shelf'));
       }
     );
   });
@@ -1021,7 +1023,7 @@ async function renderShelfs(container) {
   bulkDeleteBtn.addEventListener('click', () => {
     const n = selected.size;
     showModal(
-      'Delete Shelfs',
+      'Delete Shelves',
       `<p>Delete ${n} shelf(ies)? Books will not be removed from your library.</p>`,
       async () => {
         for (const id of selected) {

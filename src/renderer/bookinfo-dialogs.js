@@ -92,8 +92,9 @@ async function binfoCopyText(text) {
     return;
   }
   try {
-    await navigator.clipboard.writeText(text);
-    showToast('Copied to clipboard');
+    // Written by the main process (see selection.js copyText).
+    const res = await ipc.clipboardWriteText(text);
+    showToast(res && res.success ? 'Copied to clipboard' : 'Copy failed');
   } catch (e) {
     showToast('Copy failed');
   }
@@ -216,12 +217,15 @@ function applyBookRecordUpdate(updated) {
 
 /* ---------------------------------------------------------- rename dialog */
 
+// Keys are the codes core/bookedits returns: 'title-' or 'author-' plus the
+// validator's reason (empty, too-long, not-a-string).
 const RENAME_ERROR_MESSAGES = {
-  'invalid-title': 'Enter a valid title (1-500 characters).',
-  'too-long': 'Title is too long (maximum 500 characters).',
-  'empty-title': 'The title cannot be empty.',
-  'invalid-author': 'Author name contains characters that are not allowed.',
-  'author-too-long': 'Author name is too long.',
+  'title-empty': 'The title cannot be empty.',
+  'title-too-long': 'Title is too long (maximum 500 characters).',
+  'title-not-a-string': 'Enter a valid title (1-500 characters).',
+  'author-empty': 'Enter an author name, or clear the field to remove it.',
+  'author-too-long': 'Author name is too long (maximum 200 characters).',
+  'author-not-a-string': 'Enter a valid author name.',
   'book-not-found': 'This book is no longer in the library.',
   'nothing-to-change': 'There is nothing to change.'
 };
@@ -433,7 +437,8 @@ async function openAuthorEditDialog(book, _originEl) {
   const input = _el('input', 'modal-input');
   input.id = 'bookAuthorInput';
   input.type = 'text';
-  input.maxLength = 500;
+  // The author limit is 200 characters (bookinfo.MAX_AUTHOR_LENGTH), not 500.
+  input.maxLength = typeof info.maxAuthorLength === 'number' ? info.maxAuthorLength : 200;
   input.value = info.author || '';
   field.appendChild(input);
   bodyEl.appendChild(field);

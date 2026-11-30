@@ -23,19 +23,17 @@ const SETTING_DEFAULTS = Object.freeze({
   userAccent: '#0063B1',
   uiScale: '100',
   sidebarOpen: 'true',
-  lastPage: 'home',
-  last_page: 'home',
-  readerFontFamily: '',
-  reader_font_size: '16',
-  reader_line_height: '1.8'
+  readerFontFamily: ''
 });
 
-// Settings the renderer is allowed to write. Background keys have their own
-// validated writer (bg-settings-set); they are accepted here too so older
-// callers keep working.
+// Reset value for every per-format readerFontSize.<format> key.
+const READER_FONT_SIZE_DEFAULT = '16';
+
+// Further settings the renderer may write but Reset leaves alone. Background
+// keys (bg.*) are accepted too, validated by core/backgrounds. schemaVersion
+// is written by the database layer only: a renderer write could re-run or
+// skip a migration.
 const NON_RESETTABLE_SETTING_KEYS = new Set([
-  // Validation-only; never written by the renderer.
-  'schemaVersion',
   // One-way dismissal: Reset must not bring the support prompt back.
   'supportPopupDismissed'
 ]);
@@ -128,6 +126,12 @@ const BOOK_EXTENSIONS = new Set([
   'cbt',
   'zip'
 ]);
+// What a new import accepts. BOOK_EXTENSIONS stays wider so books imported
+// earlier and backups that hold them remain valid; these three only ever
+// displayed as raw markup or binary (HWP 5 text is compressed, MHTML is a MIME
+// message, and a .zip has no reader).
+const NOT_IMPORTABLE = new Set(['hwp', 'mhtml', 'zip']);
+const IMPORT_EXTENSIONS = new Set([...BOOK_EXTENSIONS].filter((ext) => !NOT_IMPORTABLE.has(ext)));
 const IMAGE_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif']);
 
 function isPlainObject(value) {
@@ -169,6 +173,10 @@ function isKnownBookExtension(filePath) {
   return BOOK_EXTENSIONS.has(extensionOf(filePath));
 }
 
+function isImportableExtension(filePath) {
+  return IMPORT_EXTENSIONS.has(extensionOf(filePath));
+}
+
 function isKnownMediaExtension(filePath) {
   return MEDIA_EXTENSIONS.has(extensionOf(filePath));
 }
@@ -199,8 +207,19 @@ function isSafeEntryName(name) {
   return true;
 }
 
-/* Only http(s) and mailto leave the app. Everything else (file:, javascript:,
- * data:, custom schemes) is refused. */
+// The only sites the app links to: its GitHub and Ko-fi pages (About, the
+// support prompt) and the dictionary and translator in the selection menu.
+// Book links never reach open-external.
+const EXTERNAL_HOSTS = new Set([
+  'github.com',
+  'ko-fi.com',
+  'dictionary.cambridge.org',
+  'translate.google.com'
+]);
+
+/* Only https links to EXTERNAL_HOSTS leave the app. Everything else (other
+ * hosts, http:, file:, javascript:, data:, custom schemes) is refused, so a
+ * compromised renderer cannot use the shell to open arbitrary URLs. */
 function sanitizeExternalUrl(value) {
   const str = asString(value, 2048);
   if (!str) return null;
@@ -210,9 +229,8 @@ function sanitizeExternalUrl(value) {
   } catch (e) {
     return null;
   }
-  if (url.protocol !== 'https:' && url.protocol !== 'http:' && url.protocol !== 'mailto:')
-    return null;
-  if (url.username || url.password) return null;
+  if (url.protocol !== 'https:' || !EXTERNAL_HOSTS.has(url.hostname)) return null;
+  if (url.username || url.password || (url.port && url.port !== '443')) return null;
   return url.href;
 }
 
@@ -277,10 +295,12 @@ module.exports = {
   MAX_SETTING_VALUE,
   SETTING_KEYS,
   SETTING_DEFAULTS,
+  READER_FONT_SIZE_DEFAULT,
   NON_RESETTABLE_SETTING_KEYS,
   BOOK_COLUMNS,
   RENDERER_BOOK_FIELDS,
   BOOK_EXTENSIONS,
+  IMPORT_EXTENSIONS,
   MEDIA_EXTENSIONS,
   IMAGE_EXTENSIONS,
   isPlainObject,
@@ -291,11 +311,13 @@ module.exports = {
   asFiniteNumber,
   extensionOf,
   isKnownBookExtension,
+  isImportableExtension,
   isKnownMediaExtension,
   isKnownImageExtension,
   isInsideDir,
   isSafeEntryName,
   sanitizeExternalUrl,
+  EXTERNAL_HOSTS,
   isAllowedSettingKey,
   sanitizeSettingValue,
   sanitizeShelfPreviewLimit,

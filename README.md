@@ -5,7 +5,8 @@ built with Electron.
 
 ## Features
 
-- **Formats:** EPUB, PDF, MOBI/AZW3, FB2, DOCX, TXT, Markdown, HTML, and comic archives (CBZ/CBT).
+- **Formats:** EPUB, PDF, MOBI/AZW3 (DRM-free; shown as text, without images), FB2, DOCX, TXT,
+  Markdown, HTML, and comic archives (CBZ/CBT).
 - **Library:** content-addressed storage with SHA-256 duplicate detection, covers, shelves,
   favourites, reading status and full-text-ish search.
 - **Reading:** per-format readers, six bundled reading fonts (Serif, Sans-serif,
@@ -21,7 +22,7 @@ built with Electron.
 
 ## Requirements
 
-- Node.js 20+
+- Node.js 20.15+
 - npm 10+
 
 ---
@@ -99,19 +100,15 @@ src/
 ├── import/pipeline.js      journaled import state machine
 ├── backup/                 streamed export, validated import, factory reset
 ├── worker/extraction.js    worker-pool facade
-├── core/                   extractors, zip/xml hardening, worker pool, book edits
+├── core/                   extractors, zip/tar/xml hardening, worker pool, book edits
 ├── utils/                  storage, metadata, pdf, images, epub/mobi readers
 ├── backgrounds/            media store + scholium-bg:// protocol
 └── renderer/               HTML/CSS/ES modules (no inline scripts)
 
 assets/
 ├── css/styles.css          the app stylesheet
-├── fonts/                  bundled reading fonts and their licenses
-└── icon.png                window and Linux icon
-
-installer/icon.ico          multi-size Windows installer icon
-scripts/                    vendor sync and third-party notices
-tests/                      unit, integration and Electron smoke tests
+├── fonts/                  bundled reading and interface fonts and their licenses
+└── icon.png                window, Linux and Windows build icon
 ```
 
 ## Architecture
@@ -123,8 +120,9 @@ tests/                      unit, integration and Electron smoke tests
 - **Renderer** is plain ES modules. It talks to the main process only through the IPC
   client in `src/renderer/ipc.js`. All book/user HTML is sanitized with DOMPurify before
   it reaches the DOM.
-- **Workers** (`core/runner.js`) execute metadata extraction, cover encoding and archive
-  reads with hard deadlines so the main loop stays responsive.
+- **Workers** (`core/runner.js`) execute metadata extraction and cover encoding with hard
+  deadlines so the main loop stays responsive. PDFs are parsed with pdf.js in the main
+  process.
 
 ### Import pipeline
 
@@ -142,28 +140,26 @@ hash, moving or deleting the original afterwards cannot break the book.
 
 ## Security model
 
-Book files are treated as untrusted input. See [SECURITY.md](.github/SECURITY.md) for the full
-threat model. In short:
+Book files are treated as untrusted input. In short:
 
 - No remote scripts. CSP is `default-src 'self'` with no `unsafe-eval`; libraries are vendored.
 - All book HTML passes through DOMPurify with a strict profile.
-- IPC handlers validate argument types, and file/shell handlers enforce path and URL allowlists.
+- IPC handlers validate argument types, and file/shell handlers enforce path and URL allowlists
+  (external links open only for the app's GitHub and Ko-fi pages, the dictionary and the
+  translator).
+- Known limit: the renderer is loaded from `file://`, and Electron lets such a page read other
+  local files with `fetch()`, so the IPC path checks bound what the main process hands out,
+  not what a compromised renderer could read. The CSP and the sanitizers are what keep book
+  content from running script.
 - SQL uses bound parameters; dynamic column names are allowlisted.
 - ZIP and XML parsers enforce entry/byte/ratio limits.
 - The window denies popups, navigation, permissions and remote content.
 
 ## Tests
 
-```bash
-npm test
-```
-
-Unit and integration tests live in `tests/` and build their fixtures synthetically at test
-time (no copyrighted content). The Playwright Electron smoke test can be run with
-`npm run test:smoke` when a display server is available (CI runs it under `xvfb`).
-
-GitHub Actions runs lint, typecheck, formatting, tests and the Electron smoke test on every
-push and pull request; see `.github/workflows/ci.yml`.
+This repository has no automated test suite, lint or CI configuration: there is no `tests/`
+folder, no `npm test` script and no `.github/` workflow. `SCHOLIUM_USER_DATA_DIR=/tmp/somewhere
+npm start` runs the app against a throwaway data folder for manual testing.
 
 ## License
 

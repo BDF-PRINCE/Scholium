@@ -18,12 +18,18 @@ async function applyThemeLive(theme) {
 }
 
 // ===== User Accent Color =====
+// The stored value is renderer-writable, so only a hex color reaches the CSS
+// variables; anything else falls back to the default accent.
+const DEFAULT_ACCENT = '#0063B1';
 function applyUserAccent(color) {
-  document.documentElement.style.setProperty('--user-accent', color);
-  document.documentElement.style.setProperty('--accent', color);
-  // derive a slightly darker hover color
-  document.documentElement.style.setProperty('--accent-hover', color);
-  document.documentElement.style.setProperty('--sidebar-active-icon', color);
+  const accent = /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(String(color || ''))
+    ? color
+    : DEFAULT_ACCENT;
+  document.documentElement.style.setProperty('--user-accent', accent);
+  document.documentElement.style.setProperty('--accent', accent);
+  // Hover uses the same color (the comment here used to promise a darker one).
+  document.documentElement.style.setProperty('--accent-hover', accent);
+  document.documentElement.style.setProperty('--sidebar-active-icon', accent);
 }
 
 async function setUserAccent(color) {

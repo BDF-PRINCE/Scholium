@@ -32,7 +32,7 @@ function getFormat(extension) {
 
   if (epubFormats.includes(ext)) return 'epub';
   if (mobiFormats.includes(ext)) return 'mobi'; // PalmDOC/MOHY — readable
-  if (azw3Formats.includes(ext)) return 'azw3'; // KF8 (HUFF/CDIC) — unsupported
+  if (azw3Formats.includes(ext)) return 'azw3'; // KF8: text flow only (utils/mobi.js)
   if (fb2Formats.includes(ext)) return 'fb2'; // FictionBook XML
   if (pdfFormats.includes(ext)) return 'pdf';
   if (comicFormats.includes(ext)) return 'comic';

@@ -61,6 +61,28 @@ async function factoryReset({ dataDir, db }) {
     }
   }
 
+  // Logs name books and file paths. The rotated copies are removed and the
+  // live log is emptied rather than deleted, since the logger keeps writing it.
+  const logsDir = path.join(dataDir, 'logs');
+  let logNames = [];
+  try {
+    logNames = await fsp.readdir(logsDir);
+  } catch (e) {
+    /* no logs yet */
+  }
+  for (const name of logNames) {
+    const full = path.join(logsDir, name);
+    if (name === 'scholium.log') {
+      try {
+        await fsp.truncate(full, 0);
+      } catch (e) {
+        failures.push({ path: full, error: (e && e.message) || String(e) });
+      }
+    } else if (name.startsWith('scholium.log.')) {
+      await removePath(full, failures);
+    }
+  }
+
   return { success: failures.length === 0, failures };
 }
 

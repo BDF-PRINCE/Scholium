@@ -33,8 +33,6 @@ export const appState = {
   readerIntentHandler: null,
   readerCleanups: [],
   currentReaderFontSize: 16,
-  readerChunkObserver: null,
-  readerChunks: [],
   chromeReady: false,
   persistErrorBound: false,
   selectionListenerDoc: null

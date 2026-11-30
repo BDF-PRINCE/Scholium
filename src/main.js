@@ -34,14 +34,29 @@ const backgroundsProtocol = require('./backgrounds/protocol');
 const bookedits = require('./core/bookedits');
 const bookinfo = require('./core/bookinfo');
 const security = require('./core/ipc-security');
-const zipopen = require('./core/zipopen');
+const comicArchive = require('./core/comicarchive');
 const backupExport = require('./backup/export');
 const backupImport = require('./backup/import');
 const backupReset = require('./backup/reset');
 const logger = require('./core/logger');
 
-// Terminal output is mirrored to <userData>/logs/scholium.log (rotating).
-logger.init(path.join(app.getPath('userData'), 'logs'));
+// Terminal output is mirrored to <userData>/logs/scholium.log (rotating). Only
+// the instance holding the lock logs: a second launch that is about to quit
+// could otherwise rotate the running instance's log file.
+if (gotTheLock) logger.init(path.join(app.getPath('userData'), 'logs'));
+
+// A failed save (full disk, read-only folder) used to be logged only. The
+// renderer now tells the user, at most once a minute, since every later write
+// fails the same way.
+const PERSIST_ERROR_NOTICE_MS = 60 * 1000;
+let lastPersistErrorNoticeAt = 0;
+db.onPersistError((info) => {
+  const now = Date.now();
+  if (now - lastPersistErrorNoticeAt < PERSIST_ERROR_NOTICE_MS) return;
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  lastPersistErrorNoticeAt = now;
+  mainWindow.webContents.send('db-persist-error', info);
+});
 
 // Must run before app ready: <video>, <img> and fetch() load scholium-bg:// URLs.
 backgroundsProtocol.registerScheme();
@@ -115,7 +130,14 @@ function handle(channel, fn) {
 }
 
 /* A renderer-supplied book path is readable only when it is a managed file in
- * userData/books or a path the library recorded at import time. */
+ * userData/books or a path the library recorded at import time.
+ *
+ * Known limit: the renderer is loaded from file://, and Electron lets a
+ * file:// page fetch() other file:// URLs, so this check bounds what IPC hands
+ * out, not what a compromised renderer could read on its own. Closing that
+ * needs the renderer served from a custom protocol (and covers and books
+ * loaded through it); the CSP and sanitizers are what keep book content from
+ * running script in the first place. */
 function resolveBookFilePath(filePath) {
   const candidate = security.asPath(filePath);
   if (!candidate) return null;
@@ -139,10 +161,10 @@ function readBookFile(filePath) {
 }
 
 /* Import sources come from a native dialog or drag-and-drop, so they may live
- * anywhere — but only real files with a supported book extension are accepted. */
+ * anywhere — but only real files with an importable book extension are accepted. */
 function resolveImportSource(filePath) {
   const candidate = security.asPath(filePath);
-  if (!candidate || !security.isKnownBookExtension(candidate)) return null;
+  if (!candidate || !security.isImportableExtension(candidate)) return null;
   try {
     if (!fs.statSync(candidate).isFile()) return null;
   } catch (e) {
@@ -223,11 +245,17 @@ app.whenReady().then(async () => {
     .catch((e) => console.error('Background orphan cleanup failed:', e.message));
 
   createWindow();
+  runStartupMaintenance();
+});
 
-  // Post-crash recovery + one-time identity backfill for older libraries. Runs in the
-  // background and never blocks the UI; each stage is independently guarded.
+// Post-crash recovery + one-time identity backfill for older libraries. Runs in the
+// background and never blocks the UI; each stage is independently guarded. It
+// runs once, after the first startup (or startup retry) that succeeds.
+let maintenanceStarted = false;
+function runStartupMaintenance() {
+  if (maintenanceStarted || !startupStatus.ok) return;
+  maintenanceStarted = true;
   setImmediate(async () => {
-    if (!startupStatus.ok) return; // library storage is unavailable: retry owns recovery
     try {
       const report = await pipeline.reconcileImports(app.getPath('userData'), {
         sweepOrphans: true
@@ -266,7 +294,7 @@ app.whenReady().then(async () => {
       console.error('Metadata re-extraction failed:', e.message);
     }
   });
-});
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
@@ -321,11 +349,9 @@ handle('import-books', async () => {
           'html',
           'xml',
           'xhtml',
-          'mhtml',
           'docx',
           'md',
           'fb2',
-          'hwp',
           'cbz',
           'cbt'
         ]
@@ -336,17 +362,49 @@ handle('import-books', async () => {
   return result.canceled ? [] : result.filePaths;
 });
 
-// Full import pipeline (hash -> parse -> cover -> managed copy -> DB transaction)
-handle('import-books-run', async (event, filePaths) => {
+// Book import, backup export, backup import and factory reset each read or
+// rewrite the whole library. Two at once (a restore while an import is still
+// writing rows) would interleave their writes, so a second one is refused.
+let libraryOperation = null;
+async function exclusiveLibraryOperation(label, fn) {
+  if (libraryOperation) throw new Error('Wait until the ' + libraryOperation + ' has finished');
+  libraryOperation = label;
+  try {
+    return await fn();
+  } finally {
+    libraryOperation = null;
+  }
+}
+
+const MAX_IMPORT_FILES = 5000;
+
+// Full import pipeline (hash -> parse -> cover -> managed copy -> DB transaction).
+// Progress events carry the renderer's batch id, and the summary lists the
+// files that were not imported at all, so neither can go missing silently.
+handle('import-books-run', async (event, filePaths, batchId) => {
   if (!Array.isArray(filePaths)) throw new Error('Invalid import list');
-  const clean = filePaths.slice(0, 5000).map(resolveImportSource).filter(Boolean);
+  const batch = typeof batchId === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(batchId) ? batchId : null;
+  const accepted = [];
+  const rejected = [];
+  filePaths.forEach((filePath, i) => {
+    const resolved = i < MAX_IMPORT_FILES ? resolveImportSource(filePath) : null;
+    if (resolved) accepted.push(resolved);
+    else rejected.push(typeof filePath === 'string' ? filePath : '');
+  });
   const sender = event.sender;
-  return pipeline.importFiles(clean, {
-    root: app.getPath('userData'),
-    concurrency: 2,
-    onProgress: (payload) => {
-      if (sender && !sender.isDestroyed()) sender.send('import-progress', payload);
-    }
+  return exclusiveLibraryOperation('book import', async () => {
+    const summary = await pipeline.importFiles(accepted, {
+      root: app.getPath('userData'),
+      concurrency: 2,
+      onProgress: (payload) => {
+        if (sender && !sender.isDestroyed()) {
+          sender.send('import-progress', Object.assign({ batchId: batch }, payload));
+        }
+      }
+    });
+    summary.rejected = rejected.slice(0, 100);
+    summary.rejectedCount = rejected.length;
+    return summary;
   });
 });
 
@@ -471,8 +529,9 @@ handle('book-rename-info', async (event, id) => {
 
 // Folder actions carry only the book id and a kind - the filesystem path is
 // resolved in the main process from trusted database rows, never from the renderer.
-handle('show-book-in-folder', async (event, { id, kind }) => {
+handle('show-book-in-folder', async (event, payload) => {
   try {
+    const { id, kind } = payloadOf(payload);
     const book = db.getBookById(id);
     if (!book) return { success: false, error: 'book-not-found' };
     const original = book.original_path && String(book.original_path).trim();
@@ -508,6 +567,17 @@ handle('copy-book-hash', async (event, id) => {
   }
 });
 handle('db-delete-book', async (event, id) => db.deleteBook(id));
+
+// Copy and Share from the reader. The page's own navigator.clipboard needs the
+// clipboard-sanitized-write permission, which the permission handler refuses.
+const MAX_CLIPBOARD_TEXT = 1024 * 1024;
+handle('clipboard-write-text', async (event, text) => {
+  if (typeof text !== 'string' || !text || text.length > MAX_CLIPBOARD_TEXT) {
+    return { success: false, error: 'bad-text' };
+  }
+  clipboard.writeText(text);
+  return { success: true };
+});
 
 // Payload objects are destructured inside the handlers, so a missing argument
 // is a clear rejection instead of a TypeError thrown before any check runs.
@@ -581,7 +651,11 @@ handle('db-upsert-reading-session', async (event, payload) => {
 handle('setting-set', async (event, payload) => {
   if (!security.isPlainObject(payload)) return false;
   if (!security.isAllowedSettingKey(payload.key)) return false;
-  const value = security.sanitizeSettingValue(payload.value);
+  // Background keys go through the same validator as bg-settings-set, so no
+  // value can skip the ranges and enums in core/backgrounds.
+  const value = payload.key.startsWith('bg.')
+    ? backgroundsCore.encodeSettingValue(payload.key, payload.value)
+    : security.sanitizeSettingValue(payload.value);
   if (value === null) return false;
   db.setSetting(payload.key, value);
   return true;
@@ -607,7 +681,7 @@ handle('reset-settings', async () => {
   }
   for (const row of db.getAllSettings()) {
     if (typeof row.key === 'string' && row.key.startsWith('readerFontSize.')) {
-      db.setSetting(row.key, security.SETTING_DEFAULTS.reader_font_size);
+      db.setSetting(row.key, security.READER_FONT_SIZE_DEFAULT);
     }
   }
   // Backgrounds are settings too: reset preferences, never delete media files.
@@ -669,6 +743,14 @@ handle('bg-import', async (event, payload) => {
   }
   const sourcePath = payload.sourcePath;
   const requestId = payload.requestId;
+  // The id is checked first and must be free: a reused id would let the first
+  // import's cleanup drop the second one's cancel token.
+  if (typeof requestId !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(requestId)) {
+    return { success: false, code: 'bad_request', message: 'Invalid import id' };
+  }
+  if (backgroundImportTokens.has(requestId)) {
+    return { success: false, code: 'bad_request', message: 'This import is already running' };
+  }
   if (typeof sourcePath !== 'string' || !sourcePath || sourcePath.length > 4096) {
     return { success: false, code: 'bad_path', message: 'Invalid file path' };
   }
@@ -681,9 +763,6 @@ handle('bg-import', async (event, payload) => {
     }
   } catch (e) {
     return { success: false, code: 'bad_path', message: 'Invalid file path' };
-  }
-  if (typeof requestId !== 'string' || !/^[A-Za-z0-9-]{1,64}$/.test(requestId)) {
-    return { success: false, code: 'bad_request', message: 'Invalid import id' };
   }
   const token = { cancelled: false };
   backgroundImportTokens.set(requestId, token);
@@ -855,12 +934,14 @@ handle('bg-settings-set', async (event, patch) => {
 handle('bg-memory-info', async () => {
   let workingSetMB = null;
   try {
+    // workingSetSize (KB) exists on every platform; privateBytes is
+    // Windows-only, so the figure used to be null on Linux and macOS.
     const metrics = app.getAppMetrics();
-    const privateKb = metrics.reduce((sum, metric) => {
+    const workingSetKb = metrics.reduce((sum, metric) => {
       const mem = metric && metric.memory;
-      return sum + (mem && Number.isFinite(mem.privateBytes) ? mem.privateBytes : 0);
+      return sum + (mem && Number.isFinite(mem.workingSetSize) ? mem.workingSetSize : 0);
     }, 0);
-    if (privateKb > 0) workingSetMB = Math.round(privateKb / 1024);
+    if (workingSetKb > 0) workingSetMB = Math.round(workingSetKb / 1024);
   } catch (e) {
     /* app metrics are optional */
   }
@@ -907,6 +988,7 @@ handle('retry-startup', async () => {
   try {
     await initializeServices();
     startupStatus = { ok: true, error: null };
+    runStartupMaintenance(); // never ran: the first startup had failed
   } catch (e) {
     startupStatus = {
       ok: false,
@@ -946,7 +1028,11 @@ function sendBackupProgress(progress) {
   mainWindow.webContents.send('backup-progress', progress);
 }
 
-handle('export-data', async () => {
+handle('export-data', async () =>
+  exclusiveLibraryOperation('backup export', () => exportData())
+);
+
+async function exportData() {
   const result = await dialog.showSaveDialog(mainWindow, {
     title: 'Export Scholium Data',
     defaultPath: 'scholium-backup.zip',
@@ -962,7 +1048,7 @@ handle('export-data', async () => {
     onProgress: sendBackupProgress
   });
   return exported.filePath;
-});
+}
 
 // Step one of an import: pick and validate the archive, then let the renderer
 // ask Replace or Merge. Nothing is written until import-backup runs.
@@ -998,23 +1084,30 @@ handle('import-backup', async (event, filePath, mode) => {
     throw new Error('The backup file changed. Choose it again.');
   }
 
-  const imported = await backupImport.importBackup({
-    dataDir: app.getPath('userData'),
-    db,
-    filePath: candidate,
-    mode,
-    onProgress: sendBackupProgress
-  });
+  const imported = await exclusiveLibraryOperation('backup import', () =>
+    backupImport.importBackup({
+      dataDir: app.getPath('userData'),
+      db,
+      filePath: candidate,
+      mode,
+      onProgress: sendBackupProgress
+    })
+  );
   pendingBackup = null;
+  dropComicCache();
   return imported;
 });
 
 handle('factory-reset', async () => {
-  return backupReset.factoryReset({ dataDir: app.getPath('userData'), db });
+  const result = await exclusiveLibraryOperation('factory reset', () =>
+    backupReset.factoryReset({ dataDir: app.getPath('userData'), db })
+  );
+  dropComicCache();
+  return result;
 });
 
 // ============================================================
-// COMIC READER: pages from CBZ/CBT archives (hardened zip reader)
+// COMIC READER: pages from CBZ/CBT archives (hardened zip and tar readers)
 // ============================================================
 
 const COMIC_MIME = {
@@ -1023,27 +1116,52 @@ const COMIC_MIME = {
   png: 'image/png',
   gif: 'image/gif',
   webp: 'image/webp',
-  bmp: 'image/bmp'
+  bmp: 'image/bmp',
+  avif: 'image/avif'
 };
 const MAX_COMIC_PAGES = 2000;
 const MAX_COMIC_PAGE_BYTES = 64 * 1024 * 1024;
-const MAX_COMIC_TOTAL_BYTES = 256 * 1024 * 1024;
+const COMIC_CACHE_IDLE_MS = 60 * 1000;
+
+// The open comic stays parsed between page turns (each turn used to read and
+// parse the whole archive again). One comic at a time; it is dropped after a
+// minute without requests, when another comic opens or when the file changes.
+let comicCache = null;
+
+function dropComicCache() {
+  if (comicCache) clearTimeout(comicCache.timer);
+  comicCache = null;
+}
 
 function openComicArchive(filePath) {
   const resolved = resolveBookFilePath(filePath);
   if (!resolved) return null;
+  let stat;
   try {
-    const archive = zipopen.openZip(fs.readFileSync(resolved));
-    if (!archive.ok) return null;
-    const files = archive.entries
-      .filter((e) => !e.name.endsWith('/') && e.name.indexOf('__MACOSX') === -1)
-      .filter((e) => zipopen.safeEntryName(e.name) && security.isKnownImageExtension(e.name))
-      .sort((a, b) => a.name.localeCompare(b.name))
-      .slice(0, MAX_COMIC_PAGES);
-    return { archive, files };
+    stat = fs.statSync(resolved);
   } catch (e) {
     return null;
   }
+  const cached = comicCache;
+  if (
+    !cached ||
+    cached.path !== resolved ||
+    cached.size !== stat.size ||
+    cached.mtimeMs !== stat.mtimeMs
+  ) {
+    dropComicCache();
+    try {
+      const archive = comicArchive.openComic(fs.readFileSync(resolved));
+      if (!archive.ok) return null;
+      const files = comicArchive.pageEntries(archive).slice(0, MAX_COMIC_PAGES);
+      comicCache = { path: resolved, size: stat.size, mtimeMs: stat.mtimeMs, archive, files };
+    } catch (e) {
+      return null;
+    }
+  }
+  clearTimeout(comicCache.timer);
+  comicCache.timer = setTimeout(dropComicCache, COMIC_CACHE_IDLE_MS);
+  return comicCache;
 }
 
 function comicMimeFor(name) {
@@ -1137,7 +1255,7 @@ handle('mobi-get-text', async (event, filePath) => {
   if (!resolved) return { success: false, error: 'File is not available' };
   try {
     const mobi = require('./utils/mobi');
-    const result = mobi.extractText(resolved); // real PalmDOC decompression; AZW3 reported unsupported
+    const result = mobi.extractText(resolved); // DRM and HUFF/CDIC books come back as unsupported
     return result;
   } catch (e) {
     return { success: false, error: 'Could not read MOBI' };

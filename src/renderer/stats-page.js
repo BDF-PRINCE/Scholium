@@ -155,7 +155,7 @@ async function renderStats(container) {
     },
     { icon: icons.quotes, label: 'Quotes', value: stats.totalQuotes },
     { icon: icons.notes, label: 'Highlights & Notes', value: stats.totalAnnotations },
-    { icon: icons.shelfs, label: 'Shelfs', value: stats.totalShelfs }
+    { icon: icons.shelfs, label: 'Shelves', value: stats.totalShelfs }
   ];
   for (const c of actCards) {
     const card = makeCard(c.icon, c.label);

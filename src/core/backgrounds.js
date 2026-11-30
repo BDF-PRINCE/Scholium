@@ -347,6 +347,23 @@ function webpInfo(buffer) {
     if (fourcc === 'VP8X' && size >= 10) {
       width = buffer.readUIntLE(dataStart + 4, 3) + 1;
       height = buffer.readUIntLE(dataStart + 7, 3) + 1;
+    } else if (fourcc === 'VP8 ' && size >= 10 && !width) {
+      // Simple lossy file: frame tag, start code 9d 01 2a, then 14-bit sizes.
+      if (
+        buffer[dataStart + 3] === 0x9d &&
+        buffer[dataStart + 4] === 0x01 &&
+        buffer[dataStart + 5] === 0x2a
+      ) {
+        width = buffer.readUInt16LE(dataStart + 6) & 0x3fff;
+        height = buffer.readUInt16LE(dataStart + 8) & 0x3fff;
+      }
+    } else if (fourcc === 'VP8L' && size >= 5 && !width) {
+      // Simple lossless file: signature 0x2f, then 14-bit width-1 and height-1.
+      if (buffer[dataStart] === 0x2f) {
+        const bits = buffer.readUInt32LE(dataStart + 1);
+        width = (bits & 0x3fff) + 1;
+        height = ((bits >>> 14) & 0x3fff) + 1;
+      }
     } else if (fourcc === 'ANIM') {
       animated = true;
     } else if (fourcc === 'ANMF' && size >= 16) {

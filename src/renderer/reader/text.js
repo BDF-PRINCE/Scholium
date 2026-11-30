@@ -68,11 +68,11 @@ export async function renderText(book, container, ctx) {
 
     const ext = book.path.split('.').pop().toLowerCase();
 
-    // MOBI / AZW — real PalmDOC decompression via main process; AZW3 = unsupported KF8
+    // MOBI / AZW / AZW3 — decompressed in the main process; DRM and HUFF/CDIC are unsupported
     if (['mobi', 'azw3', 'azw'].includes(ext)) {
       const result = await ipc.mobiGetText(book.path);
       if (result.unsupported) {
-        container.innerHTML = `<div class="empty-state"><div class="empty-state-text">${escapeHTML(result.error || 'AZW3 (KF8) is not supported. Convert the file to MOBI or EPUB.')}</div></div>`;
+        container.innerHTML = `<div class="empty-state"><div class="empty-state-text">${escapeHTML(result.error || 'This book cannot be opened. Convert it to EPUB.')}</div></div>`;
         return;
       }
       if (result.success) {

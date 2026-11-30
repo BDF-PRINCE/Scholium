@@ -3,8 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <!-- No remote content. Scripts are vendored under ./vendor; styles are local.
-       style-src allows inline *attributes* because the UI sets element.style at
-       runtime; the script policy has no unsafe-inline and no unsafe-eval. -->
+       style-src 'unsafe-inline' admits style attributes (the UI sets element.style
+       at runtime) and <style> elements alike; book markup never brings <style>
+       in, because the sanitizers strip it. The script policy has no unsafe-inline
+       and no unsafe-eval. -->
     <meta
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: scholium-bg:; media-src 'self' scholium-bg: blob:; connect-src 'self' scholium-bg: blob:; font-src 'self'; frame-src 'self' blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'"
@@ -177,7 +179,7 @@
               <span class="nav-item-subtitle" id="bookCount">0</span>
             </div>
 
-            <div class="nav-item" data-page="shelfs" title="Shelfs">
+            <div class="nav-item" data-page="shelfs" title="Shelves">
               <div class="nav-item-icon">
                 <svg
                   viewBox="0 0 24 24"
@@ -193,7 +195,7 @@
                   <path d="M18 17v-7" />
                 </svg>
               </div>
-              <span class="nav-item-text">Shelfs</span>
+              <span class="nav-item-text">Shelves</span>
             </div>
           </div>
 

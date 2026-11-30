@@ -1436,23 +1436,6 @@ textarea:focus-visible,
   margin-right: auto;
 }
 
-/* ===== Chunked reader typography (non-image formats) =====
-   Each chunk re-declares the reader font variables from its own per-chunk
-   values, so changing a font only re-resolves typography inside the chunks
-   that are actually updated. --chunk-font-size / --chunk-font-family are
-   written by the renderer; the fallbacks match the app defaults. */
-.reader-content .reader-chunk {
-  --reader-font-size: var(--chunk-font-size, 16px);
-  --reader-font-family: var(--chunk-font-family, 'Scholium Serif', Georgia, 'Times New Roman', serif);
-  font-size: var(--reader-font-size);
-}
-
-/* A split <pre> must still read as one continuous block of text */
-.reader-content > pre.reader-chunk {
-  margin-top: 0;
-  margin-bottom: 0;
-}
-
 .reader-content p {
   margin-bottom: 1em;
 }

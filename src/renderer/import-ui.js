@@ -4,6 +4,7 @@ import { escapeHTML } from './safe-html.js';
 import { showToast, showModal } from './ui.js';
 import { appState } from './state.js';
 import { refreshBookList, navigateTo } from './app.js';
+import { messageOf } from './errors.js';
 
 // ===== Import =====
 function setupImport() {
@@ -35,8 +36,12 @@ async function importBooks(filePaths) {
     failed: 'Failed'
   };
   let completed = 0;
+  // Events are matched by batch id: the main process drops files it cannot
+  // import, so its total can be smaller than filePaths.length (matching on the
+  // total used to leave the bar at 0% whenever a file was dropped).
+  const batchId = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
   const unsubscribe = ipc.onImportProgress((p) => {
-    if (!p || p.total !== filePaths.length) return;
+    if (!p || p.batchId !== batchId || !p.total) return;
     if (p.type === 'file-done') completed = p.completed;
     else if (p.state === 'ready' || p.state === 'duplicate' || p.state === 'failed') {
       completed = Math.max(completed, p.index + 1);
@@ -49,11 +54,11 @@ async function importBooks(filePaths) {
 
   let summary;
   try {
-    summary = await ipc.importBooksRun(filePaths);
+    summary = await ipc.importBooksRun(filePaths, batchId);
   } catch (e) {
     if (unsubscribe) unsubscribe();
     overlay.classList.remove('show');
-    showToast('Import failed: ' + e.message);
+    showToast('Import failed: ' + messageOf(e));
     return;
   }
   if (unsubscribe) unsubscribe();
@@ -64,20 +69,25 @@ async function importBooks(filePaths) {
   if (summary.duplicates)
     parts.push(`${summary.duplicates} duplicate${summary.duplicates === 1 ? '' : 's'} skipped`);
   if (summary.failed) parts.push(`${summary.failed} failed`);
+  const rejectedCount = Number(summary.rejectedCount) || 0;
+  if (rejectedCount) parts.push(`${rejectedCount} skipped`);
   showToast(parts.length ? parts.join(', ') : 'Nothing to import');
 
-  if (summary.failed) {
-    const detail = summary.failures
+  if (summary.failed || rejectedCount) {
+    const fileName = (p) => escapeHTML(String(p || '').split(/[\\/]/).pop() || '');
+    const failed = (summary.failures || [])
       .slice(0, 6)
-      .map(
-        (f) =>
-          `${escapeHTML((f.path || '').split(/[\\/]/).pop() || '')}: ${escapeHTML(f.error || f.code || 'unknown error')}`
-      )
-      .join('<br>');
+      .map((f) => `${fileName(f.path)}: ${escapeHTML(f.error || f.code || 'unknown error')}`);
+    const skipped = (summary.rejected || [])
+      .slice(0, 6)
+      .map((p) => `${fileName(p)}: not a supported book file, or no longer there`);
+    const text = [];
+    if (summary.failed) text.push(`${summary.failed} file(s) failed.`);
+    if (rejectedCount) text.push(`${rejectedCount} file(s) were skipped.`);
     showModal(
       'Some files could not be imported',
-      `<p>${summary.failed} file(s) failed. The rest of the library imported normally.</p>` +
-        `<p class="import-error-detail">${detail}</p>`,
+      `<p>${text.join(' ')} The rest of the library imported normally.</p>` +
+        `<p class="import-error-detail">${failed.concat(skipped).join('<br>')}</p>`,
       () => {}
     );
   }

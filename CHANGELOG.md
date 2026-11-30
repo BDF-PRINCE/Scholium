@@ -61,9 +61,8 @@ renderer is split into focused modules.
   IPC path was removed.
 - The Windows installer icon is now a multi-size 16–256 px icon.
 - Reader font choices are stored as stable keys (`serif`, `sans`, `mono`,
-  `comic`, `palatino`, `print`) and resolved to platform-first stacks that fall
-  back to the bundled family; stacks saved by older versions still map to their
-  choice.
+  `comic`, `palatino`, `print`) and resolved to stacks that name the bundled
+  family first; stacks saved by older versions still map to their choice.
 - Imports always copy the book into the app's library folder, whatever its
   size. The copy-vs-move threshold and the external (in-place) import mode are
   gone, so one storage rule applies and moving the original file is always safe.
@@ -92,3 +91,7 @@ renderer is split into focused modules.
 `npm run test:smoke` and `npm run test:a11y` all pass. The Windows installer is
 unsigned; expect a SmartScreen "unknown publisher" prompt until a signing
 certificate is configured.
+
+Note: this repository does not contain those scripts, the test suites, the CI
+workflow, `docs/METADATA.md`, `.nvmrc` or the `npm run notices` generator named
+above, so none of them can be run from this checkout.

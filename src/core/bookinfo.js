@@ -296,12 +296,6 @@ function isHashLike(s) {
   return typeof s === 'string' && /^[0-9a-f]{32,64}(?:\.[a-z0-9]{1,10})?$/i.test(s);
 }
 
-/** Defensive: no hash-shaped run may reach the DOM as text. */
-function sanitizeDisplayText(s) {
-  if (typeof s !== 'string') return '';
-  return s.replace(/[0-9a-f]{32,64}/gi, '[redacted]');
-}
-
 function getDisplayFilename(book) {
   if (!book) return '';
   const original = typeof book.original_path === 'string' ? book.original_path.trim() : '';
@@ -538,7 +532,7 @@ function buildBookInfoViewModel(book, extras) {
   const subjects = asStringList(e.subjects);
   const identifiers = normalizeIdentifiers(e.identifiers);
 
-  const series = asString(e.series) || asString(book.series);
+  const series = asString(e.series) || asString(book.series_name); // the column is series_name
   const seriesIndex = asString(e.seriesIndex) || asString(book.series_index);
   const publication = {
     publisher: asString(e.publisher),
@@ -663,7 +657,6 @@ module.exports = {
   suggestAuthorTitle,
   abbreviateSha256,
   isHashLike,
-  sanitizeDisplayText,
   getDisplayFilename,
   getTechnicalDetails,
   getPathInfo,

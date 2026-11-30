@@ -74,14 +74,8 @@ function mojibakeRepair(s) {
   } catch (e) {
     /* fall through */
   }
-  // A second pass handles double-encoded strings (UTF-8 seen as UTF-16 or vice versa).
-  try {
-    const utf16Bytes = Buffer.from(s, 'utf16le');
-    const asLatin = utf16Bytes.toString('latin1');
-    if (countSuspicious(asLatin) < countSuspicious(s)) candidates.push(asLatin);
-  } catch (e) {
-    /* ignore */
-  }
+  // (A UTF-16 round trip used to be tried as well; it only interleaves NUL
+  // characters and can never repair anything, so it is gone.)
   if (!candidates.length) return s;
   let best = candidates[0];
   let bestScore = countSuspicious(best);
@@ -181,39 +175,11 @@ const JUNK_AUTHOR_VALUES = [
   'reader'
 ];
 
-function isJunkTitle(t) {
-  if (typeof t !== 'string') return true;
-  const v = t.trim();
-  if (!v) return true;
-  // filename-like (ends with extension) or "Microsoft Word - ..." are junk
-  if (/\.(epub|pdf|mobi|azw3?|txt|html?|docx?|fb2|cbz|cbt|djvu|chm)$/i.test(v)) return true;
-  for (const p of JUNK_TITLE_PATTERNS) if (p.test(v)) return true;
-  return false;
-}
-
 function isJunkAuthor(a) {
   if (typeof a !== 'string') return true;
   const v = a.trim().toLowerCase();
   if (!v) return true;
   return JUNK_AUTHOR_VALUES.includes(v);
-}
-
-function isJunkDate(d) {
-  if (d === null || d === undefined) return true;
-  const s = String(d).trim();
-  if (!s) return true;
-  const m = s.match(/^(\d{3,4})-(\d{2})-(\d{2})/);
-  if (m) {
-    const year = parseInt(m[1], 10);
-    if (year <= 1010) return true; // Calibre "unknown" 0101-01-01
-    if (year === 1970) return true; // epoch zero: unknown
-    if (year >= 1000 && year <= 2030) return false;
-    return true;
-  }
-  const y = parseInt(s, 10);
-  if (!Number.isFinite(y)) return true;
-  if (y < 1000 || y > 2030) return true;
-  return false;
 }
 
 const TITLE_CAP = 500;
@@ -246,33 +212,14 @@ function htmlToPlainText(html) {
   return cleanString(s, { keepNewlines: true });
 }
 
-/** Clean and collapse a list of strings; dedupe, dropping empties. */
-function cleanList(values, opts = {}) {
-  if (!Array.isArray(values)) return [];
-  const out = [];
-  const seen = new Set();
-  for (const v of values) {
-    const c = cleanString(v, opts);
-    if (!c) continue;
-    const key = c.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(c);
-  }
-  return out;
-}
-
 module.exports = {
   cleanString,
   stripControlChars,
   decodeHtmlEntities,
   mojibakeRepair,
-  isJunkTitle,
   isJunkAuthor,
-  isJunkDate,
   capText,
   htmlToPlainText,
-  cleanList,
   TITLE_CAP,
   DESCRIPTION_RAW_CAP,
   AUTHOR_CAP,

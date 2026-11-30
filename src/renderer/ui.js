@@ -8,11 +8,15 @@ import { sanitizeAppHtml } from './safe-html.js';
 
 // ===== Toast =====
 /** @param {string} message */
+// One timer for the shared toast: each call used to start its own, so an
+// earlier toast's timer hid a later toast after less than 3 s.
+let toastTimer = 0;
 export function showToast(message) {
   const toast = document.getElementById('toast');
   toast.textContent = message;
   toast.classList.add('show');
-  setTimeout(() => toast.classList.remove('show'), 3000);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove('show'), 3000);
 }
 
 /** @param {HTMLElement} [overlayArg] */
@@ -55,9 +59,12 @@ export function showModal(title, bodyHTML, onConfirm) {
 
   const confirmBtn = document.getElementById('modalConfirm');
   confirmBtn.onclick = () => {
-    if (typeof closeModalOverlay === 'function') closeModalOverlay();
-    else document.getElementById('modalOverlay').classList.remove('show');
-    if (onConfirm) onConfirm();
+    // The handler runs first, so one that returns false (synchronously: an
+    // empty shelf name) keeps the dialog open; the modal used to be closed
+    // before it ran. Every handler reads its inputs before its first await.
+    const result = onConfirm ? onConfirm() : undefined;
+    if (result === false) return;
+    closeModalOverlay();
   };
 }
 

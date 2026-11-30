@@ -37,11 +37,8 @@ function applyAnnotations(container) {
   }
 }
 
-// page_or_location is either a v1 JSON DOM anchor or a legacy raw prefix string.
-
-// Map a (node, offset) boundary to its character offset within the container's
-// full text stream. Text already inside highlight marks still counts, so the
-// offsets stay stable after other annotations have been painted.
+// page_or_location is either a v1 JSON DOM anchor or a legacy raw prefix
+// string; parsing it and the flat text offsets live in annotations-anchor.mjs.
 
 // Best-effort EPUB CFI for the current selection. Returns '' when epub.js cannot
 // produce one, so anchors stay usable for the other formats.

@@ -94,7 +94,9 @@ function applyBookEdits(database, payload) {
     } else {
       const norm = bookinfo.normalizeTitle(String(payload.title));
       if (!norm.ok) {
-        return { success: false, error: norm.reason || 'invalid-title', book };
+        // Field-scoped codes: the validator's 'too-long' alone made a long
+        // author show the title's message.
+        return { success: false, error: 'title-' + (norm.reason || 'invalid'), book };
       }
       if (derived && norm.value === bookinfo.normalizeTitle(derived).value) {
         // Same as the automatic rule: drop the user override again.
@@ -120,7 +122,7 @@ function applyBookEdits(database, payload) {
     } else {
       const norm = bookinfo.normalizeAuthorName(String(payload.author));
       if (!norm.ok) {
-        return { success: false, error: norm.reason || 'invalid-author', book };
+        return { success: false, error: 'author-' + (norm.reason || 'invalid'), book };
       }
       newAuthor = norm.value;
       authorOverrideValue = norm.value;
@@ -141,7 +143,11 @@ function applyBookEdits(database, payload) {
     if (changed) database.updateBook(id, updates);
     if (removedTitleOverride) database.clearOverride(id, 'title');
     if (removedAuthorOverride) database.clearOverride(id, 'author');
-    if (titleOverrideValue !== null) database.setOverride(id, 'title', titleOverrideValue);
+    // Only an edit that included the title rewrites its override: an author-only
+    // edit used to re-save the title override with a new timestamp.
+    if (wantsTitle && titleOverrideValue !== null) {
+      database.setOverride(id, 'title', titleOverrideValue);
+    }
     if (
       authorOverrideValue !== null &&
       (authorOverrideValue !== previous.author || removedAuthorOverride)
@@ -197,6 +203,7 @@ function renameInfo(database, bookId) {
     suggestion,
     originalTitle,
     maxTitleLength: MAX_TITLE_LENGTH,
+    maxAuthorLength: MAX_AUTHOR_LENGTH,
     hasTitleOverride: !!overrides.title,
     hasAuthorOverride: !!overrides.author,
     author: book.author == null ? '' : String(book.author)

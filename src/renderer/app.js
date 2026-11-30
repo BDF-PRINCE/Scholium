@@ -15,9 +15,7 @@ import {
   readerFontKey,
   clampReaderSize,
   applyReaderFontSize,
-  applyReaderFontFamily,
-  chunkReaderContent,
-  teardownChunking
+  applyReaderFontFamily
 } from './reader-style.js';
 import { applyUserAccent, setupHeaderThemeDropdown, applyUiScale } from './theme.js';
 import { applyAnnotations, refreshAnnotationsCache } from './annotations.js';
@@ -86,7 +84,6 @@ async function teardownReader({ save = false } = {}) {
     }
   }
 
-  teardownChunking();
   clearTimeout(appState.readerProgressTimer);
   appState.readerProgressTimer = null;
   clearInterval(appState.readingSessionTimer);
@@ -577,8 +574,6 @@ async function openBook(book, opts = {}) {
 
   // Restore persisted highlights/notes (marks in text); PDFs have no selectable text layer
   if (book.format !== 'pdf' && book.format !== 'comic') {
-    // Split non-image content into lazily-laid-out chunks so font changes are cheap.
-    chunkReaderContent(readerContent, book.format);
     await refreshAnnotationsCache();
   }
 

@@ -8,6 +8,7 @@
 process.env.DISABLE_SYSTEM_FONTS_LOAD = '1';
 
 const { createCanvas, loadImage } = require('@napi-rs/canvas');
+const { imageInfo } = require('../core/backgrounds');
 
 const COVER_DEFAULTS = Object.freeze({
   maxWidth: 600,
@@ -42,7 +43,9 @@ function coverLimits(overrides = {}) {
     maxBytes: clampInt(overrides.maxBytes, COVER_DEFAULTS.maxBytes, 8 * 1024, 20 * 1024 * 1024),
     quality: clampInt(overrides.quality, COVER_DEFAULTS.quality, 20, 100),
     minQuality: clampInt(overrides.minQuality, COVER_DEFAULTS.minQuality, 10, 80),
-    minEdge: clampInt(overrides.minEdge, COVER_DEFAULTS.minEdge, 32, 1024)
+    minEdge: clampInt(overrides.minEdge, COVER_DEFAULTS.minEdge, 32, 1024),
+    // Was missing, so the edge check in normalizeCover compared against undefined.
+    maxInputEdge: clampInt(overrides.maxInputEdge, COVER_DEFAULTS.maxInputEdge, 256, 65535)
   };
 }
 
@@ -178,6 +181,14 @@ async function encodeCanvasCover(canvas, opts = {}) {
   };
 }
 
+function tooLarge(width, height, limits) {
+  return (
+    width > limits.maxInputEdge ||
+    height > limits.maxInputEdge ||
+    width * height > COVER_DEFAULTS.maxInputPixels
+  );
+}
+
 /** Decode an arbitrary cover image buffer and re-encode it as a bounded JPEG. */
 async function normalizeCover(input, opts = {}) {
   const limits = coverLimits(opts);
@@ -190,17 +201,25 @@ async function normalizeCover(input, opts = {}) {
   if (format === 'svg')
     throw new CoverImageError('unsupported_image_format', 'SVG covers are not supported');
 
+  // The size limits are checked on the header first: a small file can declare
+  // a huge canvas, and loadImage would allocate all of it before the check below.
+  const declared = imageInfo(buffer);
+  if (declared && declared.width > 0 && declared.height > 0) {
+    if (tooLarge(declared.width, declared.height, limits)) {
+      throw new CoverImageError(
+        'image_too_large',
+        `Cover source is ${declared.width}x${declared.height}; refusing to decode`
+      );
+    }
+  }
+
   const img = await loadImage(buffer).catch((e) => {
     throw new CoverImageError('invalid_image', 'Cover image could not be decoded', e);
   });
   if (img.width < 1 || img.height < 1) {
     throw new CoverImageError('invalid_dimensions', 'Cover image has no pixels');
   }
-  if (
-    img.width > limits.maxInputEdge ||
-    img.height > limits.maxInputEdge ||
-    img.width * img.height > COVER_DEFAULTS.maxInputPixels
-  ) {
+  if (tooLarge(img.width, img.height, limits)) {
     throw new CoverImageError(
       'image_too_large',
       `Cover source is ${img.width}x${img.height}; refusing to decode`

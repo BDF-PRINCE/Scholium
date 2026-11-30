@@ -57,18 +57,6 @@ function normalizeIsbn(raw) {
   return null;
 }
 
-/* ISBN-13 -> ISBN-10 (GTIN conversion), or null. */
-function toIsbn10(isbn13) {
-  if (!isValidIsbn13(isbn13)) return null;
-  if (String(isbn13).slice(0, 3) !== '978') return null;
-  const core = String(isbn13).slice(3, 12);
-  let sum = 0;
-  for (let i = 0; i < 9; i++) sum += (core.charCodeAt(i) - 48) * (10 - i);
-  const check = (11 - (sum % 11)) % 11;
-  const checkChar = check === 10 ? 'X' : String(check);
-  return core + checkChar;
-}
-
 /* Full normalize with scheme routing. Never throws. */
 function parseIdentifier(raw) {
   if (raw == null) return { raw: '', scheme: 'none', value13: null, valid: false };
@@ -118,6 +106,5 @@ module.exports = {
   parseIdentifier,
   isValidIsbn10,
   isValidIsbn13,
-  isbn10to13,
-  toIsbn10
+  isbn10to13
 };

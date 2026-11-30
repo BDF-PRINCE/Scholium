@@ -22,8 +22,23 @@ function isSafeXmlBytes(buf) {
 /* Expand a bounded set of built-in entities; anything else is left as-is. */
 const BUILTIN = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" };
 
+// Characters XML allows: &#0;, lone surrogates and the like are dropped, so a
+// metadata string never carries a NUL or invalid UTF-16 into the database.
+function isXmlChar(code) {
+  return (
+    code === 0x9 ||
+    code === 0xa ||
+    code === 0xd ||
+    (code >= 0x20 && code <= 0xd7ff) ||
+    (code >= 0xe000 && code <= 0xfffd) ||
+    (code >= 0x10000 && code <= 0x10ffff)
+  );
+}
+
+// Inputs up to the 1 MiB output cap are expanded; longer ones used to come
+// back with every entity still encoded once they passed 64 KiB.
 function expandEntities(s) {
-  if (!s || s.length > 64 * 1024) return s || '';
+  if (!s || s.length > 1024 * 1024) return s || '';
   let out = '';
   let i = 0;
   let expansions = 0;
@@ -50,13 +65,9 @@ function expandEntities(s) {
         name[1] === 'x' || name[1] === 'X'
           ? parseInt(name.slice(2), 16)
           : parseInt(name.slice(1), 10);
-      if (Number.isFinite(code) && code >= 0 && code <= 0x10ffff) {
-        try {
-          out += String.fromCodePoint(code);
-          expansions++;
-        } catch (e) {
-          /* skip */
-        }
+      if (Number.isFinite(code) && isXmlChar(code)) {
+        out += String.fromCodePoint(code);
+        expansions++;
       }
     } else {
       out += '&' + name + ';'; // custom entity — leave visible (we refuse DOCTYPE files anyway)
@@ -72,49 +83,12 @@ function decodeEntitiesText(text) {
   return expandEntities(text);
 }
 
-// regex-free tiny tag scanner for a flat subset of XML: <tag attr="v">text</tag>
-function scanTags(xml, tagName) {
-  const result = [];
-  const open = '<' + tagName;
-  let idx = 0;
-  let hops = 0;
-  const MAX_HOPS = 50000;
-  while (hops++ < MAX_HOPS && idx < xml.length) {
-    const start = xml.indexOf(open, idx);
-    if (start === -1) break;
-    // careful: must be `<name` followed by whitespace, '/', or '>'
-    const after = xml[start + open.length];
-    if (after && !/[\s/>]/.test(after)) {
-      idx = start + 1;
-      continue;
-    }
-    const selfClose = xml.indexOf('/>', start);
-    const close = xml.indexOf('</' + tagName, start);
-    let end;
-    if (close !== -1 && (selfClose === -1 || close < selfClose)) {
-      end = xml.indexOf('>', close);
-      result.push({ inner: xml.slice(xml.indexOf('>', start) + 1, close) });
-    } else if (selfClose !== -1) {
-      end = selfClose + 1;
-      result.push({ inner: '' });
-    } else {
-      idx = start + 1;
-      continue;
-    }
-    if (end === -1) break;
-    idx = end;
-  }
-  return result;
-}
-
 module.exports = {
   isSafeXmlBytes,
   expandEntities,
   decodeEntitiesText,
-  scanTags,
   loadXml,
   targetedTagExtract,
-  sanitizeText,
   BUILTIN,
   MAX_XML_BYTES
 };
@@ -166,16 +140,19 @@ function targetedTagExtract(xmlOrText, localNames) {
   for (const local of localNames) {
     const key = String(local).split(':').pop(); // callers may pass 'dc:title'; key is the bare local name
     result[key] = [];
+    // The pattern matches the bare name behind any prefix, so 'dc:title' finds
+    // <title> and <dc:title> alike.
+    const name = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     // <ns:tag ...> inner </ns:tag> or self-closing
     const re = new RegExp(
       '(?:<(?:[A-Za-z_][\\w.-]*:)?(' +
-        local +
+        name +
         ')(?:\\s[^>]*)?>)([\\s\\S]{0,' +
         1024 * 1024 +
         '}?)(?:<\\s*/\\s*(?:[A-Za-z_][\\w.-]*:)?' +
-        local +
+        name +
         '\\s*>|<\\s*(?:[A-Za-z_][\\w.-]*:)?' +
-        local +
+        name +
         '(?:\\s[^>]*)?/\\s*>)',
       'g'
     );
@@ -188,11 +165,4 @@ function targetedTagExtract(xmlOrText, localNames) {
     }
   }
   return result;
-}
-
-/* Strip tags from XML/XHTML and decode entities, with caps. */
-function sanitizeText(s, maxLen) {
-  if (!s) return '';
-  if (s.length > (maxLen || 64 * 1024)) s = s.slice(0, maxLen || 64 * 1024);
-  return decodeEntitiesText(s.replace(/<[^>]*>/g, ' '));
 }

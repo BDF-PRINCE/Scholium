@@ -237,24 +237,32 @@ function searchInBook(needle) {
     return;
   }
 
-  hits.forEach((h, i) => {
+  // Wrapped from the last hit back: wrapping splits the text node, so going
+  // forward left every later hit in the same node with stale offsets, and only
+  // the first match per text node was ever highlighted.
+  let firstMark = null;
+  for (let i = hits.length - 1; i >= 0; i--) {
+    const h = hits[i];
     const range = doc.createRange();
     try {
       range.setStart(h.node, h.start);
       range.setEnd(h.node, h.end);
     } catch (e) {
-      return;
+      continue;
     }
     const mark = doc.createElement('mark');
     mark.className = 'search-hit';
-    mark.textContent = h.node.nodeValue.slice(h.start, h.end);
     try {
       range.surroundContents(mark);
+      firstMark = mark;
     } catch (e) {
       /* spans elements: skip */
     }
-    if (i === 0) setTimeout(() => mark.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0);
-  });
+  }
+  if (firstMark) {
+    const target = firstMark;
+    setTimeout(() => target.scrollIntoView({ behavior: 'smooth', block: 'center' }), 0);
+  }
 
   const count = hits.length;
   showToast(count === 1 ? '1 match highlighted' : `${count} matches highlighted`);
@@ -332,13 +340,42 @@ function setupSelectionMenu() {
   });
 }
 
+// The main process writes the clipboard: navigator.clipboard needs the
+// clipboard-sanitized-write permission, which the app refuses along with every
+// other web permission, so a refused write threw out of the menu handler.
+async function copyText(text) {
+  try {
+    const res = await ipc.clipboardWriteText(text);
+    return !!(res && res.success);
+  } catch (e) {
+    return false;
+  }
+}
+
+// open-external refuses URLs over 2048 characters, so a long selection is cut
+// (on whole characters) to what fits instead of opening nothing.
+function urlWithQuery(base, text, max = 2048) {
+  const chars = Array.from(text);
+  let count = chars.length;
+  let query = encodeURIComponent(text);
+  while (count > 0 && base.length + query.length > max) {
+    count = Math.floor(count * 0.9);
+    query = encodeURIComponent(chars.slice(0, count).join(''));
+  }
+  return base + query;
+}
+
+async function openLink(url) {
+  const res = await ipc.openExternal(url).catch(() => null);
+  if (!res || !res.success) showToast('Could not open the link');
+}
+
 async function handleSelectionAction(action, text, anchor, ctx = {}) {
   if (!appState.currentBook) return;
 
   switch (action) {
     case 'copy':
-      await navigator.clipboard.writeText(text);
-      showToast('Copied to clipboard');
+      showToast((await copyText(text)) ? 'Copied to clipboard' : 'Copy failed');
       break;
     case 'highlight': {
       if (appState.pdfSelectionBlocked) {
@@ -392,25 +429,18 @@ async function handleSelectionAction(action, text, anchor, ctx = {}) {
       );
       break;
     case 'define': {
-      // FIXED: use shell.openExternal instead of window.open
       const word = text.split(' ')[0];
-      await ipc.openExternal(
-        `https://dictionary.cambridge.org/dictionary/english/${encodeURIComponent(word)}`
-      );
+      await openLink(urlWithQuery('https://dictionary.cambridge.org/dictionary/english/', word));
       break;
     }
     case 'translate':
-      // FIXED: use shell.openExternal instead of window.open
-      await ipc.openExternal(
-        `https://translate.google.com/?sl=auto&tl=en&text=${encodeURIComponent(text)}`
-      );
+      await openLink(urlWithQuery('https://translate.google.com/?sl=auto&tl=en&text=', text));
       break;
     case 'search':
       searchInBook(text);
       break;
     case 'share':
-      await navigator.clipboard.writeText(text);
-      showToast('Text copied for sharing');
+      showToast((await copyText(text)) ? 'Text copied for sharing' : 'Copy failed');
       break;
   }
 }

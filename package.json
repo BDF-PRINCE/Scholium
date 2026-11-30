@@ -21,7 +21,7 @@
   "author": "BDF-PRINCE",
   "license": "MIT",
   "engines": {
-    "node": ">=20"
+    "node": ">=20.15"
   },
   "devDependencies": {
     "electron": "^45.5.0",

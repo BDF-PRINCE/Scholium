@@ -4,6 +4,8 @@
  * (worker-safe). Sniffing is content-first; the extension is only a hint.
  */
 const zipopen = require('../zipopen');
+const taropen = require('../taropen');
+const comicArchive = require('../comicarchive');
 const xmlsafe = require('../xmlsafe');
 const isbn = require('../isbn');
 const sorts = require('../sorts');
@@ -146,8 +148,8 @@ function sniff(bufRaw, ext, opts) {
     if (['cbz', 'cbr', 'cb7', 'cbt'].includes(e)) return { format: 'comic', container: 'zip' };
     return { format: 'zip', container: 'zip' };
   }
-  if (head.length > 4 && head[0] === 0x50 && head[1] === 0x4b)
-    return { format: 'zip', container: 'zip' };
+  // tar: a CBT comic (some .cbt files are zips, caught above)
+  if (taropen.isTar(buf)) return { format: 'comic', container: 'tar' };
   // PalmDB
   if (head.length > 68 && latin.slice(60, 68) === 'BOOKMOBI')
     return { format: 'mobi', container: 'palm' };
@@ -166,16 +168,44 @@ function sniff(bufRaw, ext, opts) {
 }
 
 /* ---------- EPUB ---------- */
+function tagAttrs(tag) {
+  const attrRe = /([A-Za-z_:][\w:.-]*)\s*=\s*("([^"]*)"|'([^']*)')/g;
+  const attrs = {};
+  let am;
+  while ((am = attrRe.exec(tag)) && Object.keys(attrs).length < 16)
+    attrs[am[1]] = am[3] !== undefined ? am[3] : am[4];
+  return attrs;
+}
+
+/* Every OPF <meta>: its attributes, in whatever order the file has them, and
+ * the text of a non-empty element. */
+function opfMetas(xml) {
+  const out = [];
+  const re = /<meta\b([^>]*)>/gi;
+  const endRe = /<\/meta\s*>|<meta\b/gi;
+  let m;
+  while ((m = re.exec(xml)) && out.length < 2000) {
+    let text = '';
+    if (!/\/\s*$/.test(m[1])) {
+      endRe.lastIndex = re.lastIndex;
+      const end = endRe.exec(xml);
+      if (end && end[0][1] === '/' && end.index - re.lastIndex <= 4096) {
+        text = xml.slice(re.lastIndex, end.index);
+      }
+    }
+    out.push({ attrs: tagAttrs(m[1]), text });
+  }
+  return out;
+}
+
 function refinesMap(xml, property) {
   // meta refines="#id" property="p" -> targetId : value
   const map = {};
-  const re =
-    /<meta\s+refines=["']#([\w.-]+)["']\s*property=["']([\w:-]+)["'](?:\s+[^>]*)?>([\s\S]{0,256}?)<\/meta>/gi;
-  let m;
-  let hops = 0;
-  while ((m = re.exec(xml)) && hops++ < 500) {
-    if (m[2].toLowerCase() === property.toLowerCase())
-      map[m[1]] = xmlsafe.decodeEntitiesText(m[3].replace(/<[^>]*>/g, '')).trim();
+  const want = property.toLowerCase();
+  for (const meta of opfMetas(xml)) {
+    const target = /^#([\w.-]+)$/.exec(meta.attrs.refines || '');
+    if (target && String(meta.attrs.property || '').toLowerCase() === want)
+      map[target[1]] = xmlsafe.decodeEntitiesText(meta.text.replace(/<[^>]*>/g, '')).trim();
   }
   return map;
 }
@@ -194,12 +224,7 @@ function extractDcTags(xml, local) {
   let m;
   let hops = 0;
   while ((m = re.exec(xml)) && hops++ < 200) {
-    const attrRe = /([A-Za-z_:][\w:.-]*)\s*=\s*("([^"]*)"|'([^']*)')/g;
-    const attrs = {};
-    const tag = m[0].slice(0, m[0].indexOf('>'));
-    let am;
-    while ((am = attrRe.exec(tag)) && Object.keys(attrs).length < 16)
-      attrs[am[1]] = am[3] !== undefined ? am[3] : am[4];
+    const attrs = tagAttrs(m[0].slice(0, m[0].indexOf('>')));
     const id = attrs.id || attrs['xml:id'] || null;
     out.push({ id, attrs, text: m[1] });
     if (m.index === re.lastIndex) re.lastIndex++;
@@ -225,13 +250,15 @@ function authorEntry(name, role, fileAs) {
 function pickSeries(rec, opfXml) {
   // EPUB3 belongs-to-collection + calibre fallback; merged into rec.series
   const seqMatches = [];
-  const btRe =
-    /<meta\s+(?:property=["']belongs-to-collection["'][^>]*id=["']([\w.-]+)["']|id=["']([\w.-]+)["'][^>]*property=["']belongs-to-collection["'])[^>]*>([\s\S]{0,512}?)<\/meta>/gi;
-  let m;
-  let hops = 0;
-  while ((m = btRe.exec(opfXml)) && hops++ < 50) {
-    const id = m[1] || m[2];
-    const name = xmlsafe.decodeEntitiesText(m[3].replace(/<[^>]*>/g, '')).trim();
+  const metas = opfMetas(opfXml);
+  const collections = metas.filter(
+    (meta) =>
+      String(meta.attrs.property || '').toLowerCase() === 'belongs-to-collection' &&
+      /^[\w.-]+$/.test(meta.attrs.id || '')
+  );
+  for (const meta of collections.slice(0, 50)) {
+    const id = meta.attrs.id;
+    const name = xmlsafe.decodeEntitiesText(meta.text.replace(/<[^>]*>/g, '')).trim();
     if (!name) continue;
     const entry = { name, indexNum: null, indexText: null };
     const refMeta = refinesMap(opfXml, 'collection-type');
@@ -246,17 +273,18 @@ function pickSeries(rec, opfXml) {
     if (!ctype || /series/i.test(ctype)) seqMatches.push(entry);
   }
   if (!seqMatches.length) {
-    const calibre = /<meta\s+[^>]*name=["']calibre:series["'][^>]*content=["']([^"']*)["']/.exec(
-      opfXml
-    );
-    const calibreIdx =
-      /<meta\s+[^>]*name=["']calibre:series_index["'][^>]*content=["']([^"']*)["']/.exec(opfXml);
-    if (calibre && calibre[1].trim()) {
-      // NOTE: the index text comes from calibreIdx (calibre[1] is the series NAME)
-      const idxText = calibreIdx ? xmlsafe.decodeEntitiesText(String(calibreIdx[1])).trim() : '';
+    const named = (name) => {
+      const meta = metas.find((x) => x.attrs.name === name && x.attrs.content !== undefined);
+      return meta ? meta.attrs.content : null;
+    };
+    const calibre = named('calibre:series');
+    const calibreIdx = named('calibre:series_index');
+    if (calibre && calibre.trim()) {
+      // NOTE: the index text comes from calibreIdx (calibre is the series NAME)
+      const idxText = calibreIdx ? xmlsafe.decodeEntitiesText(String(calibreIdx)).trim() : '';
       const n = idxText ? sorts.seriesIndexNum(idxText) : null;
       seqMatches.push({
-        name: xmlsafe.decodeEntitiesText(calibre[1]).trim(),
+        name: xmlsafe.decodeEntitiesText(calibre).trim(),
         indexNum: n,
         indexText: n === null && idxText ? idxText : null
       });
@@ -335,7 +363,9 @@ function extractEpub(bufRaw) {
   const buf = toBuf(bufRaw);
   const rec = emptyRecord('epub');
   try {
-    const z = zipopen.openZip(buf, {});
+    // Only a handful of entries are read, each under its own cap, so the
+    // archive-wide budget would only refuse image-heavy books over 256 MiB.
+    const z = zipopen.openZip(buf, { maxTotalDecompressed: Infinity });
     if (!z.ok) {
       rec.parseStatus = 'error';
       rec.errorReason = z.reason || 'zip';
@@ -388,7 +418,7 @@ function extractEpub(bufRaw) {
     }
     const mainTitle =
       rec.titles.find((t) => t.type === 'main') ||
-      rec.titles.find((t) => !t.type || (t.type === 'undefined' && false)) ||
+      rec.titles.find((t) => !t.type) ||
       rec.titles[0];
     if (mainTitle) rec.title = mainTitle.text;
     const subtitleEntry = rec.titles.find((t) => /subtitle/i.test(t.type || ''));
@@ -475,11 +505,11 @@ function extractEpub(bufRaw) {
       if (hm) coverCandidates.push(resolveRelPath(rootpath, xmlsafe.decodeEntitiesText(hm[1])));
     }
     if (!coverCandidates.length) {
-      const metaCover = /<meta\s+[^>]*name=["']cover["'][^>]*content=["']([^"']+)["']/.exec(
-        opfXmlText
+      const metaCover = opfMetas(opfXmlText).find(
+        (meta) => meta.attrs.name === 'cover' && meta.attrs.content
       );
       if (metaCover) {
-        const id = xmlsafe.decodeEntitiesText(metaCover[1]);
+        const id = xmlsafe.decodeEntitiesText(metaCover.attrs.content);
         const itemRe = new RegExp(
           '<item\\b[^>]*id=["\\x27]' + id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '["\\x27][^>]',
           'i'
@@ -493,9 +523,14 @@ function extractEpub(bufRaw) {
       }
     }
     if (!coverCandidates.length) {
-      const guideRe = /<reference\b[^>]*type=["']cover["'][^>]*href=["']([^"']+)["']/i;
-      const gm = guideRe.exec(opfXmlText);
-      if (gm) coverCandidates.push(resolveRelPath(rootpath, xmlsafe.decodeEntitiesText(gm[1])));
+      const refRe = /<reference\b([^>]*)>/gi;
+      let rm;
+      while ((rm = refRe.exec(opfXmlText)) && !coverCandidates.length) {
+        const attrs = tagAttrs(rm[1]);
+        if (String(attrs.type || '').toLowerCase() === 'cover' && attrs.href) {
+          coverCandidates.push(resolveRelPath(rootpath, xmlsafe.decodeEntitiesText(attrs.href)));
+        }
+      }
     }
 
     let coverEntry = null;
@@ -715,21 +750,20 @@ function extractMobi(bufRaw) {
     const headerLen = buf.readUInt32BE(base + 20);
     const fileVersion = buf.length > base + 16 + 24 ? buf.readUInt32BE(base + 16 + 20) : 0;
     if (fileVersion >= 8) rec.format = 'azw3';
+    // EXTH strings and the full name are in the book's own text encoding.
+    const cp1252 = buf.length >= base + 32 && buf.readUInt32BE(base + 28) === 1252;
+    const decodeText = (start, end) =>
+      cp1252
+        ? new TextDecoder('windows-1252').decode(buf.subarray(start, end))
+        : buf.toString('utf8', start, end);
+    // PalmDOC encryption type: 1 and 2 are Mobipocket DRM.
+    if (buf.length >= base + 14 && buf.readUInt16BE(base + 12) !== 0) rec.drm = true;
 
-    const exthFlagTrue = buf.readUInt32BE(base + 16 + 112);
+    // The EXTH block, when present, directly follows the MOBI header.
     let exthOff = -1;
-    if (exthFlagTrue & 0x40) {
-      /* bit? some encodings */
-    }
-    // EXTH present flagged via bit 4 (0x10); also just check magic dynamically
     const dynExth = base + 16 + headerLen;
     if (dynExth + 12 <= buf.length && buf.toString('latin1', dynExth, dynExth + 4) === 'EXTH')
       exthOff = dynExth;
-    else if (
-      buf.length >= base + 16 + 0x70 + 8 &&
-      buf.toString('latin1', base + 16 + 0x70, base + 16 + 0x74) === 'EXTH'
-    )
-      exthOff = base + 16 + 0x70;
 
     const exthValues = { subject: [] };
     if (exthOff !== -1 && exthOff + 12 <= buf.length) {
@@ -740,7 +774,7 @@ function extractMobi(bufRaw) {
         const type = buf.readUInt32BE(p);
         const recLen = buf.readUInt32BE(p + 4);
         if (recLen < 8 || p + recLen > buf.length) break;
-        const val = buf.toString('utf8', p + 8, p + recLen).replace(/\0+$/g, '');
+        const val = decodeText(p + 8, p + recLen).replace(/\0+$/g, '');
         switch (type) {
           case EXTH_AUTHOR:
             exthValues.author = val;
@@ -766,11 +800,12 @@ function extractMobi(bufRaw) {
           case EXTH_LANGUAGE:
             exthValues.language = val;
             break;
+          // 201 and 202 are 4-byte integers, counted from the first image record.
           case EXTH_COVER_REC:
-            exthValues.coverRec = isNaN(parseInt(val, 10)) ? null : parseInt(val, 10);
+            exthValues.coverRec = recLen >= 12 ? buf.readUInt32BE(p + 8) : null;
             break;
           case EXTH_THUMB_REC:
-            exthValues.thumbRec = isNaN(parseInt(val, 10)) ? null : parseInt(val, 10);
+            exthValues.thumbRec = recLen >= 12 ? buf.readUInt32BE(p + 8) : null;
             break;
           default:
             break;
@@ -779,25 +814,17 @@ function extractMobi(bufRaw) {
       }
     }
 
-    // fullName: MOBI header fields at +64/+68 hold an offset relative to the
-    // start of record 0, so the string lives at base+titleOfs.
+    // Full name: record 0 offsets 84 and 88 hold its offset (from the start of
+    // record 0) and its length.
     let headerTitle = null;
-    if (buf.length >= base + 16 + 72) {
-      const titleOfs = buf.readUInt32BE(base + 16 + 64);
-      const titleLen = buf.readUInt32BE(base + 16 + 68);
-      if (
-        titleLen > 0 &&
-        titleLen < 1024 &&
-        base + titleOfs + titleLen <= buf.length &&
-        titleLen > 0
-      ) {
-        headerTitle = buf
-          .toString('utf8', base + titleOfs, base + titleOfs + titleLen)
-          .replace(/\0+$/g, '');
+    if (buf.length >= base + 92) {
+      const titleOfs = buf.readUInt32BE(base + 84);
+      const titleLen = buf.readUInt32BE(base + 88);
+      if (titleLen > 0 && titleLen < 1024 && base + titleOfs + titleLen <= buf.length) {
+        headerTitle = decodeText(base + titleOfs, base + titleOfs + titleLen).replace(/\0+$/g, '');
       }
     }
-    let title = headerTitle || exthValues.updatedTitle || '';
-    if (!title && exthValues.author) title = '';
+    const title = headerTitle || exthValues.updatedTitle || '';
     if (title) {
       rec.title = clean.cleanString(title);
       rec.titles.push({
@@ -805,9 +832,6 @@ function extractMobi(bufRaw) {
         type: 'main',
         sortKey: sorts.titleSortKey(rec.title).key
       });
-      if (exthValues.updatedTitle && exthValues.updatedTitle !== title) {
-        // some producers keep 503 as the *canonical* title
-      }
     }
     if (exthValues.author) {
       for (const a of sorts.splitAuthors(clean.cleanString(exthValues.author))) {
@@ -833,16 +857,13 @@ function extractMobi(bufRaw) {
     if (exthValues.language) rec.language = clean.cleanString(exthValues.language).toLowerCase();
 
     // cover record
-    let coverIdx = exthValues.coverRec;
-    if (coverIdx == null && exthValues.thumbRec != null) coverIdx = exthValues.thumbRec;
     const firstImageIndex = buf.length >= base + 112 ? buf.readUInt32BE(base + 108) : 0xffffffff;
-    if (
-      coverIdx == null &&
-      firstImageIndex !== 0xffffffff &&
-      firstImageIndex < recordOffsets.length
-    ) {
-      coverIdx = firstImageIndex;
-    }
+    const hasImages = firstImageIndex !== 0xffffffff && firstImageIndex < recordOffsets.length;
+    const imageRecord = (n) =>
+      hasImages && n != null && n !== 0xffffffff ? firstImageIndex + n : null;
+    let coverIdx = imageRecord(exthValues.coverRec);
+    if (coverIdx == null) coverIdx = imageRecord(exthValues.thumbRec);
+    if (coverIdx == null && hasImages) coverIdx = firstImageIndex;
     const readRecordImage = (idx) => {
       if (idx == null || idx >= recordOffsets.length || idx < 0) return null;
       const start = recordOffsets[idx];
@@ -855,17 +876,11 @@ function extractMobi(bufRaw) {
     };
     let coverBuf = readRecordImage(coverIdx);
     if (!coverBuf) {
-      // linear scan after the text records
-      for (let i = 1; i < recordOffsets.length && i < 4096; i++) {
-        const got = readRecordImage(i);
-        if (got && firstImageIndex === 0xffffffff) {
-          coverBuf = got;
-          break;
-        }
-        if (got && firstImageIndex !== 0xffffffff) {
-          coverBuf = got;
-          break;
-        }
+      // linear scan, from the first image record when the header names one
+      const scanFrom = hasImages ? firstImageIndex : 1;
+      for (let i = scanFrom; i < recordOffsets.length && i < scanFrom + 4096; i++) {
+        coverBuf = readRecordImage(i);
+        if (coverBuf) break;
       }
     }
     if (coverBuf) {
@@ -891,24 +906,13 @@ function extractFb2(bufOrXml) {
       rec.errorReason = 'not_fb2';
       return { raw: rec };
     }
+    // Only the tags read below: 'binary' alone would copy out every image.
     const tags = xmlsafe.targetedTagExtract(xmlText, [
       'book-title',
-      'first-name',
-      'middle-name',
-      'last-name',
-      'nickname',
       'lang',
       'annotation',
       'genre',
-      'publisher',
-      'year',
-      'date',
-      'description',
-      'sequence',
-      'binary',
-      'coverpage',
-      'image',
-      'publish-info'
+      'description'
     ]);
     const stripOne = (arr) =>
       arr && arr.length
@@ -923,11 +927,15 @@ function extractFb2(bufOrXml) {
         sortKey: sorts.titleSortKey(bookTitle).key
       });
     }
-    // authors: each <author> block carries first/middle/last OR nickname
+    // authors: each <author> block carries first/middle/last OR nickname. Only
+    // <title-info> names the book's authors: <document-info> names whoever made
+    // the FB2 file, and <src-title-info> the authors of the original.
+    const titleInfo = /<title-info[\s>][\s\S]*?<\/title-info\s*>/i.exec(xmlText);
+    const authorScope = titleInfo ? titleInfo[0] : xmlText;
     const authorBlocks = /<author>([\s\S]{0,2048}?)<\/author>/gi;
     let ab;
     let authorsAdded = 0;
-    while ((ab = authorBlocks.exec(xmlText)) && authorsAdded < 64) {
+    while ((ab = authorBlocks.exec(authorScope)) && authorsAdded < 64) {
       authorsAdded++;
       const block = ab[1];
       const first = stripOne([(/<first-name>([^<]*)<\/first-name>/i.exec(block) || [])[1] || '']);
@@ -1019,12 +1027,12 @@ function extractFb2(bufOrXml) {
   }
 }
 
-/* ---------- Comic (CBZ/ComicInfo.xml) ---------- */
+/* ---------- Comic (CBZ/CBT, ComicInfo.xml) ---------- */
 function extractComic(bufRaw) {
   const buf = toBuf(bufRaw);
   const rec = emptyRecord('comic');
   try {
-    const z = zipopen.openZip(buf, {});
+    const z = comicArchive.openComic(buf);
     if (!z.ok) {
       rec.parseStatus = 'error';
       rec.errorReason = z.reason || 'zip';
@@ -1090,14 +1098,14 @@ function extractComic(bufRaw) {
       // fall back to filename when ComicInfo didn't yield one
       if (rec.series.length) rec.title = rec.series[0].name;
     }
-    // cover = first image in natural filename order
-    const images = z.entries
+    // cover = first page in reading order (the reader's own page rules)
+    const images = comicArchive
+      .pageEntries(z)
       .filter(
         (e) =>
           /\.(jpe?g|png|gif|webp)$/i.test(e.name) &&
           !/(^|\/)[\w-]*(?:thumb|cover-now|______fadeIn)[^\w]*$/i.test(e.name)
-      )
-      .sort((a, b) => sorts.naturalCompare(a.name, b.name) || a.name.localeCompare(b.name));
+      );
     for (const imgEntry of images) {
       if (imgEntry.name.endsWith('.svg')) continue;
       const read = z.readEntry(imgEntry.name, { maxBytes: 30 * 1024 * 1024, ratioCap: 600 });
@@ -1121,13 +1129,59 @@ function extractComic(bufRaw) {
   }
 }
 
-/* ---------- auto dispatch ---------- */
-function withExclude(r) {
-  // A fully failed extraction yields nothing usable: flag it so the import
-  // pipeline can skip the file instead of writing an empty record.
-  if (r && r.raw && r.raw.parseStatus === 'error') r.exclude = true;
-  return r;
+/* ---------- DOCX (Office Open XML core properties) ---------- */
+function extractDocx(z) {
+  const rec = emptyRecord('docx');
+  const core = z.readEntry('docProps/core.xml', { maxBytes: 1024 * 1024 });
+  if (core.ok) {
+    const tags = xmlsafe.targetedTagExtract(smartBomDecode(core.data), [
+      'title',
+      'creator',
+      'description',
+      'subject',
+      'keywords',
+      'language',
+      'created'
+    ]);
+    const first = (name) =>
+      tags[name] && tags[name].length
+        ? clean.cleanString(xmlsafe.decodeEntitiesText(tags[name][0].replace(/<[^>]*>/g, ' ')))
+        : '';
+    const title = first('title');
+    if (title) {
+      rec.title = title;
+      rec.titles.push({ text: title, type: 'main', sortKey: sorts.titleSortKey(title).key });
+    }
+    for (const a of sorts.splitAuthors(first('creator'))) {
+      if (a.name && !clean.isJunkAuthor(a.name)) {
+        rec.authors.push({ name: a.name, role: 'aut', sortName: sorts.authorSortName(a.name) });
+      }
+    }
+    const description = first('description');
+    if (description) rec.description = clean.capText(description, clean.DESCRIPTION_RAW_CAP);
+    for (const subject of [first('subject'), ...first('keywords').split(/\s*[,;]\s*/)]) {
+      if (subject && !rec.subjects.includes(subject)) rec.subjects.push(subject);
+    }
+    const language = first('language');
+    if (language) rec.language = language.toLowerCase();
+    rec.pubDate = normalizePartialDate(first('created'));
+  }
+  // Word stores a first-page preview only when "Save thumbnail" was on.
+  for (const name of ['docProps/thumbnail.jpeg', 'docProps/thumbnail.jpg', 'docProps/thumbnail.png']) {
+    const read = z.entries.some((e) => e.name === name)
+      ? z.readEntry(name, { maxBytes: 8 * 1024 * 1024 })
+      : null;
+    if (read && read.ok && read.data.length) {
+      rec.coverBuffer = read.data;
+      rec.coverFormat = name.endsWith('.png') ? 'png' : 'jpeg';
+      break;
+    }
+  }
+  rec.parseStatus = 'ok';
+  return { raw: rec };
 }
+
+/* ---------- auto dispatch ---------- */
 
 /* Async by nature of the PDF extractor (pdf.js loads are Promise-based);
  * every other path resolves synchronously inside the Promise. */
@@ -1136,8 +1190,9 @@ async function extractAuto(bufRaw, ext, opts) {
     const buf = toBuf(bufRaw);
     const s = sniff(buf, ext, opts);
     if (s.format === 'zip') {
-      // container inspection: epub-like? fb2 wrapper? comic? — bounded single zip listing
-      const z = zipopen.openZip(buf, {});
+      // container inspection: epub-like? fb2 wrapper? comic? — bounded single zip
+      // listing (names only; each extractor below caps what it reads)
+      const z = zipopen.openZip(buf, { maxTotalDecompressed: Infinity });
       if (z.ok) {
         const names = z.entries.map((e) => e.name);
         if (names.some((n) => n === 'mimetype' || n === 'META-INF/container.xml')) {
@@ -1145,6 +1200,8 @@ async function extractAuto(bufRaw, ext, opts) {
           if (r.raw.parseStatus === 'ok' || r.raw.parseStatus === 'partial') return r;
         }
         if (names.some((n) => /\.fb2$/i.test(n))) return extractFb2FromZip(buf, z);
+        // A Word document is a zip with images too; it is not a comic.
+        if (names.includes('word/document.xml')) return extractDocx(z);
         if (
           names.some((n) => /(^|\/)ComicInfo\.xml$/i.test(n)) ||
           names.some((n) => /\.(jpe?g|png|gif|webp)$/i.test(n))
@@ -1152,20 +1209,20 @@ async function extractAuto(bufRaw, ext, opts) {
           return extractComic(buf);
         }
       }
-      return { raw: emptyRecord('zip'), exclude: true };
+      return { raw: emptyRecord('zip') };
     }
     switch (s.format) {
       case 'epub':
-        return withExclude(await extractEpub(buf));
+        return extractEpub(buf);
       case 'pdf':
-        return withExclude(await extractPdf(buf));
+        return await extractPdf(buf);
       case 'mobi':
       case 'azw3':
-        return withExclude(await extractMobi(buf));
+        return extractMobi(buf);
       case 'fb2':
-        return withExclude(await extractFb2(buf));
+        return extractFb2(buf);
       case 'comic':
-        return withExclude(await extractComic(buf));
+        return extractComic(buf);
       default: {
         const rec = emptyRecord('text');
         rec.parseStatus = 'error';
@@ -1210,6 +1267,7 @@ module.exports = {
   extractMobi,
   extractFb2,
   extractComic,
+  extractDocx,
   extractAuto,
   extractFb2FromZip,
   emptyRecord

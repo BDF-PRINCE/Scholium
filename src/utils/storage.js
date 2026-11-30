@@ -100,19 +100,21 @@ async function copyStreamHashing(source, destination) {
     const reader = fs.createReadStream(source, { highWaterMark: HASH_CHUNK_BYTES });
     const writer = fs.createWriteStream(destination, { flags: 'wx' });
 
-    const fail = (error) => {
+    // The message names the side that failed: a full disk is reported for the
+    // library folder being written, not for the book being read.
+    const fail = (error, target) => {
       reader.destroy();
       writer.destroy();
       fsp.unlink(destination).catch(() => {});
-      reject(mapStorageError(error, source));
+      reject(mapStorageError(error, target));
     };
 
     reader.on('data', (chunk) => {
       size += chunk.length;
       hash.update(chunk);
     });
-    reader.on('error', fail);
-    writer.on('error', fail);
+    reader.on('error', (error) => fail(error, source));
+    writer.on('error', (error) => fail(error, path.dirname(destination)));
     writer.on('finish', () => resolve({ hash: hash.digest('hex'), size }));
     reader.pipe(writer);
   });
@@ -219,7 +221,9 @@ function copyAtomic(source, destination, options = {}) {
       return { path: destination, reused: false, size: result.size, hash: result.hash };
     } catch (error) {
       await fsp.unlink(tmp).catch(() => {});
-      throw mapStorageError(error, source);
+      // Stream errors arrive already mapped; what is left (fsync, rename)
+      // happens on the destination.
+      throw mapStorageError(error, destination);
     }
   });
 }
@@ -246,29 +250,38 @@ function writeFileAtomic(destination, buffer) {
   });
 }
 
-/** Remove unfinished `.part` files left by interrupted copies. */
+/** Remove unfinished `.part` files left by interrupted copies (they sit next
+ * to their destination in books/ and covers/), and stale loose files in
+ * imports-tmp/. Only files older than maxAgeMs, so a running copy is safe. */
 async function cleanupTempFiles(root, maxAgeMs = 24 * 60 * 60 * 1000) {
-  const { tmp } = getLibraryDirs(root);
-  let removed = 0;
-  let entries = [];
-  try {
-    entries = await fsp.readdir(tmp);
-  } catch (e) {
-    return removed;
-  }
+  const dirs = getLibraryDirs(root);
   const now = Date.now();
-  for (const name of entries) {
-    const full = path.join(tmp, name);
+  let removed = 0;
+  const sweep = async (dir, matches) => {
+    let entries = [];
     try {
-      const stat = await fsp.stat(full);
-      if (stat.isFile() && now - stat.mtimeMs >= maxAgeMs) {
-        await fsp.unlink(full);
-        removed++;
-      }
+      entries = await fsp.readdir(dir);
     } catch (e) {
-      /* ignore */
+      return;
     }
-  }
+    for (const name of entries) {
+      if (!matches(name)) continue;
+      const full = path.join(dir, name);
+      try {
+        const stat = await fsp.stat(full);
+        if (stat.isFile() && now - stat.mtimeMs >= maxAgeMs) {
+          await fsp.unlink(full);
+          removed++;
+        }
+      } catch (e) {
+        /* ignore */
+      }
+    }
+  };
+  const isPart = (name) => name.endsWith(COPY_SUFFIX);
+  await sweep(dirs.books, isPart);
+  await sweep(dirs.covers, isPart);
+  await sweep(dirs.tmp, () => true);
   return removed;
 }
 

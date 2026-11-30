@@ -26,8 +26,9 @@ function findEocd(buf) {
   return -1;
 }
 
-/* Parse central directory. Returns {ok, entries:[...]} or {ok:false, reason}. */
-function parseCentralDirectory(buf) {
+/* Parse central directory. Returns {ok, entries:[...]} or {ok:false, reason}.
+ * maxTotal caps the declared uncompressed size of all entries together. */
+function parseCentralDirectory(buf, maxTotal = MAX_TOTAL_DECOMPRESSED) {
   const eocd = findEocd(buf);
   if (eocd === -1) return { ok: false, reason: 'not_a_zip' };
   const totalEntries = e16(buf, eocd + 10) >>> 0; // 16-bit: wraps for >65535, never trust it as the real count
@@ -64,7 +65,7 @@ function parseCentralDirectory(buf) {
     records++;
     if (records > MAX_TOTAL_ENTRIES) return { ok: false, reason: 'too_many_entries' };
     totalUncompressed += uncompSize;
-    if (totalUncompressed > MAX_TOTAL_DECOMPRESSED) {
+    if (totalUncompressed > maxTotal) {
       return { ok: false, reason: 'decompressed_over_budget' };
     }
     if (seenNames.has(name)) continue; // duplicate: ignore, keep the first
@@ -87,12 +88,14 @@ function safeEntryName(name) {
   return true;
 }
 
-/* Open: bounds-checked central-directory scan over an in-memory buffer. */
-function openZip(buf, _opts = {}) {
+/* Open: bounds-checked central-directory scan over an in-memory buffer.
+ * opts.maxTotalDecompressed raises the archive-wide budget for callers that
+ * only ever read a few entries, each under its own readEntry caps. */
+function openZip(buf, opts = {}) {
   if (!Buffer.isBuffer(buf) || buf.length < 22) {
     return { ok: false, reason: 'not_a_zip', entries: [] };
   }
-  const parsed = parseCentralDirectory(buf);
+  const parsed = parseCentralDirectory(buf, opts.maxTotalDecompressed || MAX_TOTAL_DECOMPRESSED);
   if (!parsed.ok) return { ok: false, reason: parsed.reason, entries: [] };
   return {
     ok: true,

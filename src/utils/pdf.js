@@ -332,54 +332,6 @@ async function renderPdfCover(doc, options = {}) {
   throw lastError || new PdfParseError('no_renderable_page', 'No renderable page found in PDF');
 }
 
-/** Extract plain text page by page (used by the reader fallback). */
-async function extractPdfText(filePath, options = {}) {
-  const doc = await openPdf(filePath, options);
-  try {
-    const pages = [];
-    for (let i = 1; i <= doc.numPages; i++) {
-      const page = await doc.getPage(i);
-      try {
-        const content = await page.getTextContent();
-        let text = '';
-        for (const item of content.items) {
-          if (typeof item.str !== 'string') continue;
-          text += item.str;
-          text += item.hasEOL ? '\n' : ' ';
-        }
-        pages.push(text.replace(/[ \t]+\n/g, '\n').trim());
-      } finally {
-        try {
-          page.cleanup();
-        } catch (e) {
-          /* ignore */
-        }
-      }
-    }
-    return { text: pages.filter(Boolean).join('\n\n'), pages: doc.numPages };
-  } finally {
-    try {
-      await doc.destroy();
-    } catch (e) {
-      /* ignore */
-    }
-  }
-}
-
-/** Metadata-only convenience wrapper (keeps the PDF handle lifecycle in one place). */
-async function extractPdfMetadata(filePath, options = {}) {
-  const doc = await openPdf(filePath, options);
-  try {
-    return await getPdfMetadata(doc);
-  } finally {
-    try {
-      await doc.destroy();
-    } catch (e) {
-      /* ignore */
-    }
-  }
-}
-
 module.exports = {
   PDF_DEFAULTS,
   PdfParseError,
@@ -387,7 +339,5 @@ module.exports = {
   openPdf,
   getPdfMetadata,
   renderPdfCover,
-  extractPdfText,
-  extractPdfMetadata,
   normalizeText
 };

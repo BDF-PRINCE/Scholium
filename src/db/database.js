@@ -69,6 +69,12 @@ function fsyncPathSync(target) {
   }
 }
 
+// Called with { message, code } when a save fails (main.js tells the user).
+let persistErrorHandler = null;
+function onPersistError(fn) {
+  persistErrorHandler = typeof fn === 'function' ? fn : null;
+}
+
 // Persist the in-memory sql.js database. Writes go to a temp file first and are
 // renamed into place, so a crash mid-write cannot truncate the real database.
 function persistDb() {
@@ -78,9 +84,9 @@ function persistDb() {
   }
   try {
     const data = db.export();
-    // sql.js export() reopens the internal database, which resets connection
-    // pragmas. Without this, every persist silently disabled foreign keys and
-    // deleting a book stopped cascading to its quotes, annotations and shelves.
+    // Older sql.js builds reopened the database in export(), which reset the
+    // connection pragmas and silently disabled foreign keys (deleting a book
+    // stopped cascading). sql.js 1.17 keeps them; setting it again is harmless.
     try {
       db.exec('PRAGMA foreign_keys = ON');
     } catch (e) {
@@ -106,6 +112,13 @@ function persistDb() {
     lastPersistAt = Date.now();
   } catch (e) {
     console.error('Failed to persist database:', e.message);
+    if (persistErrorHandler) {
+      try {
+        persistErrorHandler({ message: e.message, code: e.code || null });
+      } catch (_) {
+        /* the notice is best effort */
+      }
+    }
   }
 }
 
@@ -144,16 +157,6 @@ function endBulkPersistence() {
   if (bulkDepth === 0) flushDb();
 }
 
-function getPersistStats() {
-  return {
-    persistCount,
-    bytesWritten,
-    pending: !!persistTimer,
-    bulkMode: bulkDepth > 0,
-    schemaVersion: SCHEMA_VERSION
-  };
-}
-
 // Backup support: current DB file location
 function getDbFilePath() {
   return dbPath;
@@ -166,6 +169,27 @@ function exportBytes() {
   return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
+// Pre-migration and pre-restore copies: the newest few are kept. Each restore
+// of an older backup used to add another full copy of the database, forever.
+const MAX_BACKUP_COPIES = 3;
+function pruneBackupCopies() {
+  try {
+    const dir = path.dirname(dbPath);
+    const prefix = path.basename(dbPath) + '.pre-v';
+    const copies = fs
+      .readdirSync(dir)
+      .filter((name) => name.startsWith(prefix) && name.endsWith('.bak'))
+      .map((name) => {
+        const full = path.join(dir, name);
+        return { full, mtimeMs: fs.statSync(full).mtimeMs };
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+    for (const old of copies.slice(MAX_BACKUP_COPIES)) fs.unlinkSync(old.full);
+  } catch (e) {
+    console.error('Pruning old database copies failed:', e.message);
+  }
+}
+
 // Backup restore: swap the live DB for an imported one, then re-apply migrations
 // (old backups may predate newer columns) and persist.
 function restoreDatabase(buffer) {
@@ -173,11 +197,12 @@ function restoreDatabase(buffer) {
   const restored = new SQL.Database(buffer);
   db = restored;
   // A restored backup may predate the current schema: keep the incoming bytes.
-  if (readStoredSchemaVersion() !== SCHEMA_VERSION && dbPath) {
+  if (readStoredSchemaVersion() < SCHEMA_VERSION && dbPath) {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const backupPath = dbPath + '.pre-v' + SCHEMA_VERSION + '-restore-' + stamp + '.bak';
     try {
       fs.writeFileSync(backupPath, buffer);
+      pruneBackupCopies();
       migrationBackups.push({
         path: backupPath,
         bytes: buffer.length,
@@ -434,11 +459,12 @@ async function init(dataDir, options = {}) {
 
   // Versioned backup BEFORE any schema migration (Phase 1 spec: the pre-vN
   // file survives a failed migration and is what the restore path reads).
-  if (hadFile && readStoredSchemaVersion() !== SCHEMA_VERSION) {
+  if (hadFile && readStoredSchemaVersion() < SCHEMA_VERSION) {
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const backupPath = dbPath + '.pre-v' + SCHEMA_VERSION + '-' + stamp + '.bak';
     try {
       fs.writeFileSync(backupPath, fileBytes);
+      pruneBackupCopies();
       migrationBackups.push({
         path: backupPath,
         bytes: fileBytes.length,
@@ -574,10 +600,7 @@ function applySchema() {
   // Insert defaults if fresh install
   const defaultSettings = [
     ['theme', 'light'],
-    ['sidebarOpen', 'true'],
-    ['reader_font_size', '16'],
-    ['reader_line_height', '1.8'],
-    ['last_page', 'home']
+    ['sidebarOpen', 'true']
   ];
   for (const [k, v] of defaultSettings) {
     db.run('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)', [k, v]);
@@ -673,9 +696,6 @@ function applySchema() {
   // ===== Schema v3: metadata identity, overrides, and hash aliases (additive) =====
   // The v2-era columns above are unrelated to this block; the v3 step only adds.
   if (readStoredSchemaVersion() < SCHEMA_VERSION) {
-    // Synthetic-failure hook used by tests to exercise the restore path.
-    if (module.exports._failMigrationV3) throw new Error(module.exports._failMigrationV3);
-
     addColumn('location', 'TEXT'); // opaque location (managed path today)
     addColumn('sort_title', 'TEXT'); // sort key, stored not recomputed
     addColumn('sort_author', 'TEXT');
@@ -740,7 +760,11 @@ function applySchema() {
     );
   }
 
-  setSetting('schemaVersion', String(SCHEMA_VERSION));
+  // Never stamp a newer database down to this version: the newer app would
+  // then re-run its own migrations on it.
+  if (readStoredSchemaVersion() < SCHEMA_VERSION) {
+    setSetting('schemaVersion', String(SCHEMA_VERSION));
+  }
 }
 
 // ===== Helpers =====
@@ -1075,21 +1099,11 @@ function clearOverride(bookId, fieldName) {
   return true;
 }
 
-function clearAllOverrides(bookId) {
-  run('DELETE FROM book_overrides WHERE book_id = ?', [bookId]);
-  return true;
-}
-
-function getBooksWithOverrides() {
-  const rows = getAll('SELECT DISTINCT book_id FROM book_overrides');
-  return rows.map((r) => r.book_id);
-}
-
 /** Shelf names a book belongs to (Book Information panel). */
 function getShelfsForBook(bookId) {
   return getAll(
     `SELECT s.name FROM shelfs s JOIN book_shelfs bs ON s.id = bs.shelf_id
-      WHERE bs.book_id = ? ORDER BY s.name ASC`,
+      WHERE bs.book_id = ? ORDER BY s.name COLLATE NOCASE ASC`,
     [bookId]
   ).map((r) => r.name);
 }
@@ -1166,39 +1180,6 @@ function getBookInfoPayload(bookId) {
     cover_status: book.cover_status || 'none'
   };
   return { vm, book: row };
-}
-
-// Edit history (simple - store in settings or separate table; use book_overrides updated_at as proxy plus a log)
-function logEditHistory(bookId, action, details = {}) {
-  try {
-    const key = 'edit_history_' + bookId;
-    const existing = getSetting(key);
-    let history = [];
-    if (existing) {
-      try {
-        history = JSON.parse(existing);
-      } catch (e) {
-        history = [];
-      }
-    }
-    history.unshift({ action, details, at: Date.now() });
-    if (history.length > 20) history = history.slice(0, 20);
-    setSetting(key, JSON.stringify(history));
-    return history;
-  } catch (e) {
-    return [];
-  }
-}
-
-function getEditHistory(bookId) {
-  try {
-    const key = 'edit_history_' + bookId;
-    const existing = getSetting(key);
-    if (!existing) return [];
-    return JSON.parse(existing);
-  } catch (e) {
-    return [];
-  }
 }
 
 // ===== Book CRUD =====
@@ -1284,17 +1265,11 @@ function escapeLike(value) {
 
 function getBooks(query = '') {
   if (query) {
-    return getAll("SELECT * FROM books WHERE search_index LIKE ? ESCAPE '\\' ORDER BY title ASC", [
+    return getAll("SELECT * FROM books WHERE search_index LIKE ? ESCAPE '\\' ORDER BY title COLLATE NOCASE ASC", [
       `%${escapeLike(query.toLowerCase())}%`
     ]);
   }
-  return getAll('SELECT * FROM books ORDER BY title ASC');
-}
-
-// Count without materialising every row: the library page only needs a number.
-function getBookCount() {
-  const row = getOne('SELECT COUNT(*) AS n FROM books');
-  return row ? Number(row.n) || 0 : 0;
+  return getAll('SELECT * FROM books ORDER BY title COLLATE NOCASE ASC');
 }
 
 function getBooksByStatus(status) {
@@ -1311,10 +1286,6 @@ function getTopBooks(limit = 5) {
 
 function getBookById(id) {
   return getOne('SELECT * FROM books WHERE id = ?', [id]);
-}
-
-function getBookByPath(filePath) {
-  return getOne('SELECT * FROM books WHERE path = ?', [filePath]);
 }
 
 function updateBook(id, updates) {
@@ -1341,8 +1312,30 @@ function isKnownBookPath(filePath) {
   return !!getOne('SELECT 1 AS ok FROM books WHERE path = ? LIMIT 1', [filePath]);
 }
 
+// The schema v3 side tables have no foreign key to books, so their rows go
+// with the book here instead of lingering. reading_sessions is kept: the
+// reading history in Stats does not depend on the book still being there.
+const BOOK_SIDE_TABLES = [
+  'book_metadata',
+  'book_descriptions',
+  'book_overrides',
+  'book_hashes',
+  'user_covers'
+];
 function deleteBook(id) {
-  return run('DELETE FROM books WHERE id = ?', [id]) > 0;
+  return transaction(() => {
+    const removed = run('DELETE FROM books WHERE id = ?', [id]) > 0;
+    if (removed) {
+      for (const table of BOOK_SIDE_TABLES) {
+        try {
+          run(`DELETE FROM ${table} WHERE book_id = ?`, [id]);
+        } catch (e) {
+          /* a restored database without the v3 tables */
+        }
+      }
+    }
+    return removed;
+  });
 }
 
 // ===== Import journal =====
@@ -1367,10 +1360,6 @@ function updateImport(id, patch = {}) {
   return run(`UPDATE imports SET ${fields.join(', ')} WHERE id = ?`, values) > 0;
 }
 
-function getImport(id) {
-  return getOne('SELECT * FROM imports WHERE id = ?', [id]);
-}
-
 function getUnfinishedImports() {
   return getAll(`SELECT * FROM imports
     WHERE state NOT IN ('ready', 'failed', 'duplicate', 'cancelled')
@@ -1384,10 +1373,6 @@ function getUnfinishedImports() {
  */
 function clearImportJournal() {
   return run('DELETE FROM imports');
-}
-
-function getRecentImports(limit = 50) {
-  return getAll('SELECT * FROM imports ORDER BY id DESC LIMIT ?', [limit]);
 }
 
 /**
@@ -1425,19 +1410,7 @@ function addShelf(name) {
 }
 
 function getShelfs() {
-  return getAll('SELECT * FROM shelfs ORDER BY name ASC');
-}
-
-function getShelfBooks(shelfId) {
-  return getAll(
-    `
-    SELECT b.* FROM books b
-    JOIN book_shelfs bs ON b.id = bs.book_id
-    WHERE bs.shelf_id = ?
-    ORDER BY b.title ASC
-  `,
-    [shelfId]
-  );
+  return getAll('SELECT * FROM shelfs ORDER BY name COLLATE NOCASE ASC');
 }
 
 /**
@@ -1451,7 +1424,7 @@ function getShelfsWithBooks(limitPerShelf = 20) {
     SELECT b.*, bs.shelf_id AS _shelf_id
     FROM book_shelfs bs
     JOIN books b ON b.id = bs.book_id
-    ORDER BY b.title ASC
+    ORDER BY b.title COLLATE NOCASE ASC
   `);
   const counts = new Map();
   const previews = new Map();
@@ -1492,10 +1465,6 @@ function addQuote(bookId, text, location) {
     location || ''
   ]);
   return id;
-}
-
-function getQuotes(bookId) {
-  return getAll('SELECT * FROM quotes WHERE book_id = ? ORDER BY created_at DESC', [bookId]);
 }
 
 function getAllQuotes() {
@@ -1633,55 +1602,21 @@ function setSetting(key, value) {
 
 function getSetting(key, defaultValue) {
   const row = getOne('SELECT value FROM settings WHERE key = ?', [key]);
-  return row ? row.value : defaultValue || null;
+  return row ? row.value : defaultValue === undefined ? null : defaultValue;
 }
 
 function getAllSettings() {
   return getAll('SELECT * FROM settings');
 }
 
-// Schema introspection for diagnostics/tests (migration checks).
-function getSchemaInfo() {
-  const stored = readStoredSchemaVersion();
-  return {
-    version: stored && stored > 0 ? stored : SCHEMA_VERSION,
-    booksColumns: getAll('PRAGMA table_info(books)').map((c) => c.name),
-    tables: getAll("SELECT name FROM sqlite_master WHERE type = 'table'").map((r) => r.name),
-    indexes: getAll("SELECT name FROM sqlite_master WHERE type = 'index'").map((r) => r.name)
-  };
-}
-
-// Backup restore: re-point restored book rows to the re-imported file
-// Match by content_hash when known, else by original basename (covers rows restored from backup)
-function relinkBookByHash(hash, newPath, originalBasename) {
-  let row = getOne('SELECT id FROM books WHERE content_hash = ?', [hash]);
-  if (!row && originalBasename) {
-    row = getOne('SELECT id FROM books WHERE path LIKE ?', ['%' + originalBasename]);
-  }
-  if (!row) return 0;
-  run('UPDATE books SET path = ?, content_hash = ? WHERE id = ?', [newPath, hash, row.id]);
-  return 1;
-}
-
-// Migration bookkeeping accessors (tests + main-process diagnostics)
-function getMigrationBackupInfos() {
-  return migrationBackups.slice();
-}
-function getLastMigrationError() {
-  return lastMigrationError;
-}
-
 module.exports = {
-  _failMigrationV3: null,
   init,
   addBook,
   getBooks,
-  getBookCount,
   getBooksByStatus,
   getFavouriteBooks,
   getTopBooks,
   getBookById,
-  getBookByPath,
   isKnownBookPath,
   getBookByHash,
   getBooksWithoutHash,
@@ -1691,20 +1626,16 @@ module.exports = {
   deleteBook,
   addImport,
   updateImport,
-  getImport,
   getUnfinishedImports,
   clearImportJournal,
-  getRecentImports,
   pruneOperationalData,
   addShelf,
   getShelfs,
-  getShelfBooks,
   getShelfsWithBooks,
   addBookToShelf,
   removeBookFromShelf,
   deleteShelf,
   addQuote,
-  getQuotes,
   getAllQuotes,
   deleteQuote,
   addAnnotation,
@@ -1718,20 +1649,16 @@ module.exports = {
   setSetting,
   getSetting,
   getAllSettings,
-  getSchemaInfo,
   flushDb,
+  onPersistError,
   beginBulkPersistence,
   endBulkPersistence,
   getDbFilePath,
   exportBytes,
-  getPersistStats,
   restoreDatabase,
   mergeFromBuffer,
   factoryReset,
-  relinkBookByHash,
   transaction,
-  getMigrationBackupInfos,
-  getLastMigrationError,
   EXTRACTOR_VERSION,
   getPendingExtractBooks,
   getPendingExtractCount,
@@ -1743,10 +1670,6 @@ module.exports = {
   getOverride,
   setOverride,
   clearOverride,
-  clearAllOverrides,
-  getBooksWithOverrides,
   getShelfsForBook,
-  getBookInfoPayload,
-  logEditHistory,
-  getEditHistory
+  getBookInfoPayload
 };

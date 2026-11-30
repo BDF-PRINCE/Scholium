@@ -83,6 +83,10 @@ const BOOK_TAGS = [
   'center'
 ];
 
+// No 'class' for book markup: book CSS is never applied, so a class could only
+// pick up the app's own styles (class="modal-overlay show" covered the window).
+// Book ids are kept but prefixed (SANITIZE_NAMED_PROPS), so they can never
+// shadow the app's element ids.
 const BOOK_ATTR = [
   'href',
   'src',
@@ -90,7 +94,6 @@ const BOOK_ATTR = [
   'title',
   'width',
   'height',
-  'class',
   'id',
   'lang',
   'dir',
@@ -125,6 +128,7 @@ const APP_TAGS = BOOK_TAGS.concat([
 ]);
 
 const APP_ATTR = BOOK_ATTR.concat([
+  'class',
   'type',
   'value',
   'placeholder',
@@ -174,9 +178,17 @@ const SAFE_HREF = /^(?:https?:|mailto:|#)/i;
 const SAFE_IMG = /^(?:https?:|data:image\/(?:png|jpe?g|gif|webp|bmp|avif);base64,)/i;
 
 let hookInstalled = false;
+// Set while sanitizeBookHtml runs; the DOMPurify hook is shared by both profiles.
+let bookProfile = false;
+
+// DOMPurify is a classic script global. `!DOMPurify` threw a ReferenceError
+// when it was missing, so the escape-everything fallback could never run.
+function hasPurifier() {
+  return typeof DOMPurify !== 'undefined' && !!DOMPurify;
+}
 
 function installHook() {
-  if (hookInstalled || !DOMPurify) return;
+  if (hookInstalled || !hasPurifier()) return;
   hookInstalled = true;
   DOMPurify.addHook('afterSanitizeAttributes', function (node) {
     if (!node || !node.attributes) return;
@@ -196,6 +208,10 @@ function installHook() {
     if (tag === 'a') {
       const href = node.getAttribute('href');
       if (href && !SAFE_HREF.test(href)) node.removeAttribute('href');
+      // Book ids come out as user-content-<id>; in-book links follow them.
+      else if (bookProfile && href && href.length > 1 && href[0] === '#') {
+        node.setAttribute('href', '#user-content-' + href.slice(1));
+      }
       if (node.getAttribute('target') === '_blank') node.setAttribute('rel', 'noreferrer noopener');
     }
     if (tag === 'img') {
@@ -213,10 +229,15 @@ function installHook() {
  * @param {object} config DOMPurify configuration
  * @returns {string}
  */
-function sanitizeWith(html, config) {
-  if (!DOMPurify) return escapeHTML(html);
+function sanitizeWith(html, config, forBook = false) {
+  if (!hasPurifier()) return escapeHTML(html);
   installHook();
-  return DOMPurify.sanitize(String(html == null ? '' : html), config);
+  bookProfile = forBook;
+  try {
+    return DOMPurify.sanitize(String(html == null ? '' : html), config);
+  } finally {
+    bookProfile = false;
+  }
 }
 
 /**
@@ -230,6 +251,7 @@ export function sanitizeBookHtml(html) {
     ALLOWED_ATTR: BOOK_ATTR,
     ALLOW_DATA_ATTR: false,
     ALLOW_ARIA_ATTR: true,
+    SANITIZE_NAMED_PROPS: true,
     FORBID_TAGS: [
       'script',
       'style',
@@ -260,7 +282,7 @@ export function sanitizeBookHtml(html) {
     FORBID_ATTR: ['style', 'srcset', 'sizes', 'background', 'poster', 'ping'],
     KEEP_CONTENT: true,
     RETURN_TRUSTED_TYPE: false
-  });
+  }, true);
 }
 
 /**

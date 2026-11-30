@@ -1,13 +1,14 @@
 /* Sort keys (stored, not recomputed per comparison) and author-name handling.
  *
- * Collation story (also in un-needed/docs/METADATA.md): Node 18+ / Electron ship full ICU, so
- * Intl.Collator is used as the platform collator with explicit 'und' locale for
- * determinism. With Intl absent we fall back to NFKD fold + casefold + natural
- * compare. Tiebreak for any ordering that needs one: uid.
+ * Keys are NFC-normalised and case-folded; titles also lose a leading article.
+ * Natural ordering (page2 before page10) goes through bidi.naturalCompare.
  */
 const bidi = require('./bidi');
 const clean = require('./clean');
 
+// Leading articles a title sort key drops. Prepositions and name particles
+// (of, on, at, van, von, ibn...) are not articles: "On the Road" sorts under
+// O and "Von Ryan's Express" under V.
 const LATIN_PARTICLES = new Set([
   'the',
   'a',
@@ -16,40 +17,17 @@ const LATIN_PARTICLES = new Set([
   'den',
   'der',
   'des',
-  'di',
-  'do',
-  'da',
   'das',
-  'dos',
-  'du',
-  'della',
-  'dello',
-  'dallo',
-  'van',
-  'von',
-  'vom',
-  'zu',
-  'zur',
   'la',
   'le',
   'les',
   'el',
   'los',
   'las',
-  'al',
-  'bin',
-  'bint',
-  'abu',
-  'ibn',
-  'ter',
-  'op',
   '\u2019t',
   "'t",
   '\u2019s',
-  "'s",
-  'of',
-  'on',
-  'at'
+  "'s"
 ]);
 
 const AUTHOR_PARTICLES = new Set([
@@ -138,12 +116,8 @@ function splitAuthors(str, opts) {
   // also split comma-separated lists, but NOT "Last, First" inversions
   const out = [];
   for (const p of parts) {
-    if (p.includes(',') && !p.includes(' and ')) {
-      // "A, B" could be a single inverted name OR a list. Keep as one name.
-      out.push({ name: p, sortName: authorSortName(p) });
-    } else {
-      out.push({ name: p, sortName: authorSortName(p) });
-    }
+    // "A, B" could be a single inverted name or a list: it is kept as one name.
+    out.push({ name: p, sortName: authorSortName(p) });
   }
   return out;
 }
@@ -157,7 +131,7 @@ function stripLeadingArticle(folded) {
   return words.join(' ');
 }
 
-function titleSortKey(raw, opts) {
+function foldForSort(raw, opts) {
   opts = opts || {};
   let s = String(raw == null ? '' : raw);
   // decode &egrave;-style leftovers so the key ignores entity form
@@ -181,6 +155,11 @@ function titleSortKey(raw, opts) {
   if (opts.stripArabicArticle === true) {
     folded = folded.replace(/^(\u0627\u0644)/, '');
   }
+  return { folded, raw: s };
+}
+
+function titleSortKey(raw, opts) {
+  const { folded, raw: s } = foldForSort(raw, opts);
   return { key: stripLeadingArticle(folded), raw: s };
 }
 
@@ -204,32 +183,15 @@ function seriesIndexNum(v) {
   return null;
 }
 
-/* Numeric indexes order first (ascending); text values sort last, alphabetically. */
-function compareSeriesIndex(a, b) {
-  const aNum = seriesIndexNum(a && a.number !== undefined ? a.number : a);
-  const bNum = seriesIndexNum(b && b.number !== undefined ? b.number : b);
-  const aIsNum = aNum !== null;
-  const bIsNum = bNum !== null;
-  if (aIsNum && bIsNum) {
-    return aNum === bNum ? 0 : aNum < bNum ? -1 : 1;
-  }
-  if (aIsNum) return -1;
-  if (bIsNum) return 1;
-  const aStr = String(a == null ? '' : a).trim();
-  const bStr = String(b == null ? '' : b).trim();
-  return naturalCompare(aStr, bStr);
-}
-
 module.exports = {
   sortTitleKey: (raw, opts) => titleSortKey(raw, opts).key,
   titleSortKey,
-  authorInverted: (a) => authorSortName(a),
   authorSortName,
-  authorSortKey: (a) => titleSortKey(authorSortName(a)).key,
+  // Folded like a title, but no article is dropped: "Le Guin" sorts under L.
+  authorSortKey: (a) => foldForSort(authorSortName(a)).folded,
   splitAuthors,
   naturalCompare,
   seriesIndexNum,
-  compareSeriesIndex,
   LATIN_PARTICLES,
   AUTHOR_PARTICLES
 };
