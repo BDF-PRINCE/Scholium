@@ -1,0 +1,4 @@
+#Sun Dec 06 12:37:11 GMT+04:00 2026
+base.0=/home/larper/Documents/Ai Projects/Scholium/android/app/build/intermediates/dex/release/minifyReleaseWithR8/classes.dex
+path.0=classes.dex
+renamed.0=classes.dex

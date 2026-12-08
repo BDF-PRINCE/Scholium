@@ -1,0 +1,217 @@
+1<?xml version="1.0" encoding="utf-8"?>
+2<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+3    package="com.scholium.app"
+4    android:versionCode="202"
+5    android:versionName="0.2.2" >
+6
+7    <uses-sdk
+8        android:minSdkVersion="26"
+9        android:targetSdkVersion="36" />
+10
+11    <permission
+11-->[androidx.core:core:1.18.0] /home/larper/.gradle/caches/9.1.0/transforms/ceaa4c203a025c5466f73cd233d81384/transformed/core-1.18.0/AndroidManifest.xml:22:5-24:47
+12        android:name="com.scholium.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+12-->[androidx.core:core:1.18.0] /home/larper/.gradle/caches/9.1.0/transforms/ceaa4c203a025c5466f73cd233d81384/transformed/core-1.18.0/AndroidManifest.xml:23:9-81
+13        android:protectionLevel="signature" />
+13-->[androidx.core:core:1.18.0] /home/larper/.gradle/caches/9.1.0/transforms/ceaa4c203a025c5466f73cd233d81384/transformed/core-1.18.0/AndroidManifest.xml:24:9-44
+14
+15    <uses-permission android:name="com.scholium.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" /> <!-- Library data lives in app storage; Android's cloud backup would copy whole books. -->
+15-->[androidx.core:core:1.18.0] /home/larper/.gradle/caches/9.1.0/transforms/ceaa4c203a025c5466f73cd233d81384/transformed/core-1.18.0/AndroidManifest.xml:26:5-97
+15-->[androidx.core:core:1.18.0] /home/larper/.gradle/caches/9.1.0/transforms/ceaa4c203a025c5466f73cd233d81384/transformed/core-1.18.0/AndroidManifest.xml:26:22-94
+16    <application
+16-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:5:5-50:19
+17        android:name="com.scholium.app.ScholiumApp"
+17-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:6:9-36
+18        android:allowBackup="false"
+18-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:7:9-36
+19        android:appComponentFactory="androidx.core.app.CoreComponentFactory"
+19-->[androidx.core:core:1.18.0] /home/larper/.gradle/caches/9.1.0/transforms/ceaa4c203a025c5466f73cd233d81384/transformed/core-1.18.0/AndroidManifest.xml:28:18-86
+20        android:debuggable="true"
+21        android:extractNativeLibs="false"
+22        android:icon="@mipmap/ic_launcher"
+22-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:8:9-43
+23        android:label="@string/app_name"
+23-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:10:9-41
+24        android:largeHeap="true"
+24-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:12:9-33
+25        android:roundIcon="@mipmap/ic_launcher_round"
+25-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:9:9-54
+26        android:supportsRtl="true"
+26-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:11:9-35
+27        android:theme="@style/Theme.Scholium" >
+27-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:13:9-46
+28        <activity
+28-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:14:9-48:20
+29            android:name="com.scholium.app.MainActivity"
+29-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:15:13-41
+30            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
+30-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:18:13-121
+31            android:exported="true"
+31-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:16:13-36
+32            android:launchMode="singleTask"
+32-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:17:13-44
+33            android:windowSoftInputMode="adjustResize|stateHidden" >
+33-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:19:13-67
+34            <intent-filter>
+34-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:20:13-23:29
+35                <action android:name="android.intent.action.MAIN" />
+35-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:21:17-69
+35-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:21:25-66
+36
+37                <category android:name="android.intent.category.LAUNCHER" />
+37-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:22:17-77
+37-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:22:27-74
+38            </intent-filter>
+39            <intent-filter>
+39-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:24:13-40:29
+40                <action android:name="android.intent.action.VIEW" />
+40-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:25:17-69
+40-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:25:25-66
+41
+42                <category android:name="android.intent.category.DEFAULT" />
+42-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:26:17-76
+42-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:26:27-73
+43
+44                <data android:scheme="content" />
+44-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:27:17-50
+44-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:27:23-47
+45                <data android:mimeType="application/epub+zip" />
+45-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:27:17-50
+45-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:28:23-62
+46                <data android:mimeType="application/pdf" />
+46-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:27:17-50
+46-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:28:23-62
+47                <data android:mimeType="application/x-mobipocket-ebook" />
+47-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:27:17-50
+47-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:28:23-62
+48                <data android:mimeType="application/vnd.amazon.ebook" />
+48-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:27:17-50
+48-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:28:23-62
+49                <data android:mimeType="application/x-fictionbook+xml" />
+49-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:27:17-50
+49-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:28:23-62
+50                <data android:mimeType="application/x-cbz" />
+50-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:27:17-50
+50-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:28:23-62
+51                <data android:mimeType="application/vnd.comicbook+zip" />
+51-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:27:17-50
+51-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:28:23-62
+52                <data android:mimeType="application/x-cbt" />
+52-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:27:17-50
+52-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:28:23-62
+53                <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+53-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:27:17-50
+53-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:28:23-62
+54                <data android:mimeType="text/plain" />
+54-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:27:17-50
+54-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:28:23-62
+55                <data android:mimeType="text/markdown" />
+55-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:27:17-50
+55-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:28:23-62
+56                <data android:mimeType="text/html" />
+56-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:27:17-50
+56-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:28:23-62
+57            </intent-filter>
+58            <intent-filter>
+58-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:41:13-47:29
+59                <action android:name="android.intent.action.SEND" />
+59-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:42:17-69
+59-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:42:25-66
+60                <action android:name="android.intent.action.SEND_MULTIPLE" />
+60-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:43:17-78
+60-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:43:25-75
+61
+62                <category android:name="android.intent.category.DEFAULT" />
+62-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:26:17-76
+62-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:26:27-73
+63
+64                <data android:mimeType="application/*" />
+64-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:27:17-50
+64-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:28:23-62
+65                <data android:mimeType="text/*" />
+65-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:27:17-50
+65-->/home/larper/Documents/Ai Projects/Scholium/android/app/src/main/AndroidManifest.xml:28:23-62
+66            </intent-filter>
+67        </activity>
+68
+69        <uses-library
+69-->[androidx.window:window:1.5.0] /home/larper/.gradle/caches/9.1.0/transforms/3a6e5fce1f72200bc497c6c1fe2c71e7/transformed/window-1.5.0/AndroidManifest.xml:23:9-25:40
+70            android:name="androidx.window.extensions"
+70-->[androidx.window:window:1.5.0] /home/larper/.gradle/caches/9.1.0/transforms/3a6e5fce1f72200bc497c6c1fe2c71e7/transformed/window-1.5.0/AndroidManifest.xml:24:13-54
+71            android:required="false" />
+71-->[androidx.window:window:1.5.0] /home/larper/.gradle/caches/9.1.0/transforms/3a6e5fce1f72200bc497c6c1fe2c71e7/transformed/window-1.5.0/AndroidManifest.xml:25:13-37
+72        <uses-library
+72-->[androidx.window:window:1.5.0] /home/larper/.gradle/caches/9.1.0/transforms/3a6e5fce1f72200bc497c6c1fe2c71e7/transformed/window-1.5.0/AndroidManifest.xml:26:9-28:40
+73            android:name="androidx.window.sidecar"
+73-->[androidx.window:window:1.5.0] /home/larper/.gradle/caches/9.1.0/transforms/3a6e5fce1f72200bc497c6c1fe2c71e7/transformed/window-1.5.0/AndroidManifest.xml:27:13-51
+74            android:required="false" />
+74-->[androidx.window:window:1.5.0] /home/larper/.gradle/caches/9.1.0/transforms/3a6e5fce1f72200bc497c6c1fe2c71e7/transformed/window-1.5.0/AndroidManifest.xml:28:13-37
+75
+76        <provider
+76-->[androidx.emoji2:emoji2:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/16fce74877d1b6eca13eb21f193778cd/transformed/emoji2-1.4.0/AndroidManifest.xml:24:9-32:20
+77            android:name="androidx.startup.InitializationProvider"
+77-->[androidx.emoji2:emoji2:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/16fce74877d1b6eca13eb21f193778cd/transformed/emoji2-1.4.0/AndroidManifest.xml:25:13-67
+78            android:authorities="com.scholium.app.androidx-startup"
+78-->[androidx.emoji2:emoji2:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/16fce74877d1b6eca13eb21f193778cd/transformed/emoji2-1.4.0/AndroidManifest.xml:26:13-68
+79            android:exported="false" >
+79-->[androidx.emoji2:emoji2:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/16fce74877d1b6eca13eb21f193778cd/transformed/emoji2-1.4.0/AndroidManifest.xml:27:13-37
+80            <meta-data
+80-->[androidx.emoji2:emoji2:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/16fce74877d1b6eca13eb21f193778cd/transformed/emoji2-1.4.0/AndroidManifest.xml:29:13-31:52
+81                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+81-->[androidx.emoji2:emoji2:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/16fce74877d1b6eca13eb21f193778cd/transformed/emoji2-1.4.0/AndroidManifest.xml:30:17-75
+82                android:value="androidx.startup" />
+82-->[androidx.emoji2:emoji2:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/16fce74877d1b6eca13eb21f193778cd/transformed/emoji2-1.4.0/AndroidManifest.xml:31:17-49
+83            <meta-data
+83-->[androidx.lifecycle:lifecycle-process:2.10.0] /home/larper/.gradle/caches/9.1.0/transforms/24b64277b93c33eaab29ae58a946641d/transformed/lifecycle-process-2.10.0/AndroidManifest.xml:29:13-31:52
+84                android:name="androidx.lifecycle.ProcessLifecycleInitializer"
+84-->[androidx.lifecycle:lifecycle-process:2.10.0] /home/larper/.gradle/caches/9.1.0/transforms/24b64277b93c33eaab29ae58a946641d/transformed/lifecycle-process-2.10.0/AndroidManifest.xml:30:17-78
+85                android:value="androidx.startup" />
+85-->[androidx.lifecycle:lifecycle-process:2.10.0] /home/larper/.gradle/caches/9.1.0/transforms/24b64277b93c33eaab29ae58a946641d/transformed/lifecycle-process-2.10.0/AndroidManifest.xml:31:17-49
+86            <meta-data
+86-->[androidx.profileinstaller:profileinstaller:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/f2c93ee6d56cf1cebc56eb4718322fd2/transformed/profileinstaller-1.4.0/AndroidManifest.xml:29:13-31:52
+87                android:name="androidx.profileinstaller.ProfileInstallerInitializer"
+87-->[androidx.profileinstaller:profileinstaller:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/f2c93ee6d56cf1cebc56eb4718322fd2/transformed/profileinstaller-1.4.0/AndroidManifest.xml:30:17-85
+88                android:value="androidx.startup" />
+88-->[androidx.profileinstaller:profileinstaller:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/f2c93ee6d56cf1cebc56eb4718322fd2/transformed/profileinstaller-1.4.0/AndroidManifest.xml:31:17-49
+89        </provider>
+90
+91        <receiver
+91-->[androidx.profileinstaller:profileinstaller:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/f2c93ee6d56cf1cebc56eb4718322fd2/transformed/profileinstaller-1.4.0/AndroidManifest.xml:34:9-52:20
+92            android:name="androidx.profileinstaller.ProfileInstallReceiver"
+92-->[androidx.profileinstaller:profileinstaller:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/f2c93ee6d56cf1cebc56eb4718322fd2/transformed/profileinstaller-1.4.0/AndroidManifest.xml:35:13-76
+93            android:directBootAware="false"
+93-->[androidx.profileinstaller:profileinstaller:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/f2c93ee6d56cf1cebc56eb4718322fd2/transformed/profileinstaller-1.4.0/AndroidManifest.xml:36:13-44
+94            android:enabled="true"
+94-->[androidx.profileinstaller:profileinstaller:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/f2c93ee6d56cf1cebc56eb4718322fd2/transformed/profileinstaller-1.4.0/AndroidManifest.xml:37:13-35
+95            android:exported="true"
+95-->[androidx.profileinstaller:profileinstaller:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/f2c93ee6d56cf1cebc56eb4718322fd2/transformed/profileinstaller-1.4.0/AndroidManifest.xml:38:13-36
+96            android:permission="android.permission.DUMP" >
+96-->[androidx.profileinstaller:profileinstaller:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/f2c93ee6d56cf1cebc56eb4718322fd2/transformed/profileinstaller-1.4.0/AndroidManifest.xml:39:13-57
+97            <intent-filter>
+97-->[androidx.profileinstaller:profileinstaller:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/f2c93ee6d56cf1cebc56eb4718322fd2/transformed/profileinstaller-1.4.0/AndroidManifest.xml:40:13-42:29
+98                <action android:name="androidx.profileinstaller.action.INSTALL_PROFILE" />
+98-->[androidx.profileinstaller:profileinstaller:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/f2c93ee6d56cf1cebc56eb4718322fd2/transformed/profileinstaller-1.4.0/AndroidManifest.xml:41:17-91
+98-->[androidx.profileinstaller:profileinstaller:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/f2c93ee6d56cf1cebc56eb4718322fd2/transformed/profileinstaller-1.4.0/AndroidManifest.xml:41:25-88
+99            </intent-filter>
+100            <intent-filter>
+100-->[androidx.profileinstaller:profileinstaller:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/f2c93ee6d56cf1cebc56eb4718322fd2/transformed/profileinstaller-1.4.0/AndroidManifest.xml:43:13-45:29
+101                <action android:name="androidx.profileinstaller.action.SKIP_FILE" />
+101-->[androidx.profileinstaller:profileinstaller:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/f2c93ee6d56cf1cebc56eb4718322fd2/transformed/profileinstaller-1.4.0/AndroidManifest.xml:44:17-85
+101-->[androidx.profileinstaller:profileinstaller:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/f2c93ee6d56cf1cebc56eb4718322fd2/transformed/profileinstaller-1.4.0/AndroidManifest.xml:44:25-82
+102            </intent-filter>
+103            <intent-filter>
+103-->[androidx.profileinstaller:profileinstaller:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/f2c93ee6d56cf1cebc56eb4718322fd2/transformed/profileinstaller-1.4.0/AndroidManifest.xml:46:13-48:29
+104                <action android:name="androidx.profileinstaller.action.SAVE_PROFILE" />
+104-->[androidx.profileinstaller:profileinstaller:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/f2c93ee6d56cf1cebc56eb4718322fd2/transformed/profileinstaller-1.4.0/AndroidManifest.xml:47:17-88
+104-->[androidx.profileinstaller:profileinstaller:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/f2c93ee6d56cf1cebc56eb4718322fd2/transformed/profileinstaller-1.4.0/AndroidManifest.xml:47:25-85
+105            </intent-filter>
+106            <intent-filter>
+106-->[androidx.profileinstaller:profileinstaller:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/f2c93ee6d56cf1cebc56eb4718322fd2/transformed/profileinstaller-1.4.0/AndroidManifest.xml:49:13-51:29
+107                <action android:name="androidx.profileinstaller.action.BENCHMARK_OPERATION" />
+107-->[androidx.profileinstaller:profileinstaller:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/f2c93ee6d56cf1cebc56eb4718322fd2/transformed/profileinstaller-1.4.0/AndroidManifest.xml:50:17-95
+107-->[androidx.profileinstaller:profileinstaller:1.4.0] /home/larper/.gradle/caches/9.1.0/transforms/f2c93ee6d56cf1cebc56eb4718322fd2/transformed/profileinstaller-1.4.0/AndroidManifest.xml:50:25-92
+108            </intent-filter>
+109        </receiver>
+110    </application>
+111
+112</manifest>

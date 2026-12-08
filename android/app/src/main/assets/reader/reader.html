@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' blob:; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' blob:; font-src 'self' blob: data:; frame-src 'self' blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="reader.css">
+<script src="purify.min.js"></script>
+<script src="safe-html.js"></script>
+<script src="reader.js" defer></script>
+</head>
+<body>
+<div id="scroller"><div id="content"></div></div>
+<div id="epub"></div>
+</body>
+</html>

@@ -1,0 +1,41 @@
+com.scholium.app-lifecycle-livedata-core-ktx-2.10.0-0 /home/larper/.gradle/caches/9.1.0/transforms/06418498844840e08a8da934ad2f2e0d/transformed/lifecycle-livedata-core-ktx-2.10.0/res
+com.scholium.app-navigationevent-1 /home/larper/.gradle/caches/9.1.0/transforms/066febd06724ae01912281c95ee30c28/transformed/navigationevent/res
+com.scholium.app-startup-runtime-1.1.1-2 /home/larper/.gradle/caches/9.1.0/transforms/0a07bbd33b3385567f340db31e342c74/transformed/startup-runtime-1.1.1/res
+com.scholium.app-lifecycle-livedata-core-2.10.0-3 /home/larper/.gradle/caches/9.1.0/transforms/0a974c3ad481738e9c5ce12bfc0c5a31/transformed/lifecycle-livedata-core-2.10.0/res
+com.scholium.app-core-viewtree-1.0.0-4 /home/larper/.gradle/caches/9.1.0/transforms/0f0c00ca47254e7df8d7261bde13a445/transformed/core-viewtree-1.0.0/res
+com.scholium.app-ui-5 /home/larper/.gradle/caches/9.1.0/transforms/12188e590ccae7a5472bae765e27931e/transformed/ui/res
+com.scholium.app-ui-graphics-6 /home/larper/.gradle/caches/9.1.0/transforms/157936172b12ed017c86b0e22a43f10a/transformed/ui-graphics/res
+com.scholium.app-emoji2-1.4.0-7 /home/larper/.gradle/caches/9.1.0/transforms/16fce74877d1b6eca13eb21f193778cd/transformed/emoji2-1.4.0/res
+com.scholium.app-transition-1.6.0-8 /home/larper/.gradle/caches/9.1.0/transforms/215bbae0cedf1d25f0f39fd2e61359c9/transformed/transition-1.6.0/res
+com.scholium.app-lifecycle-process-2.10.0-9 /home/larper/.gradle/caches/9.1.0/transforms/24b64277b93c33eaab29ae58a946641d/transformed/lifecycle-process-2.10.0/res
+com.scholium.app-foundation-10 /home/larper/.gradle/caches/9.1.0/transforms/2658375d13167870465e9def45332835/transformed/foundation/res
+com.scholium.app-lifecycle-runtime-11 /home/larper/.gradle/caches/9.1.0/transforms/2db8d35b782dfc9516ec4db70f0ff284/transformed/lifecycle-runtime/res
+com.scholium.app-runtime-saveable-12 /home/larper/.gradle/caches/9.1.0/transforms/2f59f5f64d97d657f2f0a0d909c9825f/transformed/runtime-saveable/res
+com.scholium.app-annotation-experimental-1.4.1-13 /home/larper/.gradle/caches/9.1.0/transforms/39e10e15c829329bdde77f249ffa0780/transformed/annotation-experimental-1.4.1/res
+com.scholium.app-window-1.5.0-14 /home/larper/.gradle/caches/9.1.0/transforms/3a6e5fce1f72200bc497c6c1fe2c71e7/transformed/window-1.5.0/res
+com.scholium.app-savedstate-ktx-1.4.0-15 /home/larper/.gradle/caches/9.1.0/transforms/53d76f37fa87e69420b7cc75fbcd4827/transformed/savedstate-ktx-1.4.0/res
+com.scholium.app-lifecycle-livedata-2.10.0-16 /home/larper/.gradle/caches/9.1.0/transforms/7b83ee11c3f0fe8c2f559c554ed440c8/transformed/lifecycle-livedata-2.10.0/res
+com.scholium.app-graphics-path-1.0.1-17 /home/larper/.gradle/caches/9.1.0/transforms/7da6aeb9f7a6751053f00a582c53703e/transformed/graphics-path-1.0.1/res
+com.scholium.app-tracing-1.2.0-18 /home/larper/.gradle/caches/9.1.0/transforms/7f6da12b75bb500aad8ae74cc6fbcdeb/transformed/tracing-1.2.0/res
+com.scholium.app-ui-text-19 /home/larper/.gradle/caches/9.1.0/transforms/859a8e42d3d0cea5bc84e968c04eb84e/transformed/ui-text/res
+com.scholium.app-savedstate-20 /home/larper/.gradle/caches/9.1.0/transforms/88f69a32b6ff344a3f72b64368f31a0b/transformed/savedstate/res
+com.scholium.app-core-runtime-2.2.0-21 /home/larper/.gradle/caches/9.1.0/transforms/8a79bfbf6010e52e162200f802945034/transformed/core-runtime-2.2.0/res
+com.scholium.app-lifecycle-viewmodel-22 /home/larper/.gradle/caches/9.1.0/transforms/944ea564089df7402e7e4e35fb8e8133/transformed/lifecycle-viewmodel/res
+com.scholium.app-activity-1.13.0-23 /home/larper/.gradle/caches/9.1.0/transforms/96cf9bcfce881f7e42953de8cd64c0ce/transformed/activity-1.13.0/res
+com.scholium.app-customview-poolingcontainer-1.0.0-24 /home/larper/.gradle/caches/9.1.0/transforms/a83f2a18c07798575335ebafe7064367/transformed/customview-poolingcontainer-1.0.0/res
+com.scholium.app-activity-compose-1.13.0-25 /home/larper/.gradle/caches/9.1.0/transforms/bb8b0e4a7e23240a4c70a93d022f3d7f/transformed/activity-compose-1.13.0/res
+com.scholium.app-material-icons-core-release-26 /home/larper/.gradle/caches/9.1.0/transforms/c785f7a89c8ed36c24caf21a12ecf8d6/transformed/material-icons-core-release/res
+com.scholium.app-core-1.18.0-27 /home/larper/.gradle/caches/9.1.0/transforms/ceaa4c203a025c5466f73cd233d81384/transformed/core-1.18.0/res
+com.scholium.app-core-ktx-1.18.0-28 /home/larper/.gradle/caches/9.1.0/transforms/db0a1ed80d92a8e038c963e4bde46b16/transformed/core-ktx-1.18.0/res
+com.scholium.app-activity-ktx-1.13.0-29 /home/larper/.gradle/caches/9.1.0/transforms/e2edfa25f01531e6a5f773b81af8c8a2/transformed/activity-ktx-1.13.0/res
+com.scholium.app-material3-30 /home/larper/.gradle/caches/9.1.0/transforms/e7ca3206df4adac8a284cd8012389afc/transformed/material3/res
+com.scholium.app-lifecycle-viewmodel-ktx-2.10.0-31 /home/larper/.gradle/caches/9.1.0/transforms/f02b92d95d50b43593f9c658eff6a5c7/transformed/lifecycle-viewmodel-ktx-2.10.0/res
+com.scholium.app-profileinstaller-1.4.0-32 /home/larper/.gradle/caches/9.1.0/transforms/f2c93ee6d56cf1cebc56eb4718322fd2/transformed/profileinstaller-1.4.0/res
+com.scholium.app-pngs-33 /home/larper/Documents/Ai Projects/Scholium/android/app/build/generated/res/pngs/release
+com.scholium.app-updated_navigation_xml-34 /home/larper/Documents/Ai Projects/Scholium/android/app/build/generated/updated_navigation_xml/release
+com.scholium.app-packageReleaseResources-35 /home/larper/Documents/Ai Projects/Scholium/android/app/build/intermediates/incremental/release/packageReleaseResources/merged.dir
+com.scholium.app-packageReleaseResources-36 /home/larper/Documents/Ai Projects/Scholium/android/app/build/intermediates/incremental/release/packageReleaseResources/stripped.dir
+com.scholium.app-merged-not-compiled-resources-37 /home/larper/Documents/Ai Projects/Scholium/android/app/build/intermediates/merged-not-compiled-resources/release
+com.scholium.app-release-38 /home/larper/Documents/Ai Projects/Scholium/android/app/build/intermediates/merged_res/release/mergeReleaseResources
+com.scholium.app-main-39 /home/larper/Documents/Ai Projects/Scholium/android/app/src/main/res
+com.scholium.app-release-40 /home/larper/Documents/Ai Projects/Scholium/android/app/src/release/res

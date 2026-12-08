@@ -1,0 +1,25 @@
+/* Reading surface for reader.js. The page itself is transparent: WebReader.kt
+   paints the reader background (or the background glass) behind the WebView. */
+html, body { margin: 0; padding: 0; height: 100%; background: transparent; -webkit-text-size-adjust: 100%; }
+body { color: var(--reader-text); overflow: hidden; }
+#scroller, #epub { position: absolute; top: 0; right: 0; bottom: 0; left: 0; }
+#scroller { overflow-y: auto; overflow-x: hidden; }
+#epub { display: none; }
+#content {
+  box-sizing: border-box; max-width: 760px; min-height: 100%; margin: 0 auto; padding: 40px;
+  line-height: 1.8; font-size: var(--reader-font-size); font-family: var(--reader-font-family);
+  overflow-wrap: break-word; word-wrap: break-word;
+}
+@media (max-width: 600px) { #content { padding: 24px 18px 48px; } }
+#content img { max-width: 100%; height: auto; }
+#content pre { white-space: pre-wrap; }
+#content a { color: var(--accent); }
+.empty-state { padding: 48px 8px; text-align: center; opacity: 0.8; font-family: sans-serif; }
+.highlight-mark {
+  background: #ffe066; color: #1f1f1f; border-radius: 2px; padding: 0 2px;
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+.note-mark { background: rgba(26, 188, 156, 0.25); color: inherit; border-bottom: 2px dashed var(--accent); }
+.search-hit { background: var(--search-hit); color: inherit; border-radius: 3px; padding: 0 1px; }
+/* The desktop adds this class on a jump but never styled it */
+.mark-flash { box-shadow: 0 0 0 3px var(--accent); }
