@@ -174,8 +174,8 @@ class Library(private val context: Context, val db: Db) {
       val title = x.title.ifEmpty { titleFallback }
       val author = x.authors.firstOrNull()?.name ?: ""
       val bookId = "book_" + UUID.randomUUID()
-      db.tx {
-        db.addBook(
+      val inserted = db.tx {
+        val added = db.addBook(
           mapOf(
             "id" to bookId, "path" to dest.path, "format" to formatForExtension(ext), "title" to title, "author" to author,
             "cover_path" to (if (hasCover) coverFile.path else null), "cover_status" to (if (hasCover) "generated" else "placeholder"),
@@ -184,8 +184,18 @@ class Library(private val context: Context, val db: Db) {
             "date_added" to nowSeconds(), "location" to dest.path,
           )
         )
-        if (x.parseStatus == "error") db.markExtractError(bookId, x.errorReason)
-        else db.writeExtractedResult(bookId, x, fingerprint(dest), dest.length(), dest.lastModified() * 1_000_000)
+        if (added) {
+          if (x.parseStatus == "error") db.markExtractError(bookId, x.errorReason)
+          else db.writeExtractedResult(bookId, x, fingerprint(dest), dest.length(), dest.lastModified() * 1_000_000)
+        }
+        added
+      }
+      if (!inserted) {
+        // The same file twice in one batch: the other copy's row won the unique content hash
+        val existing = db.getBookByHash(hash)
+        db.updateImport(importId, state = "duplicate", bookId = existing?.id)
+        stage("duplicate")
+        return Outcome("duplicate", existing?.id)
       }
       db.updateImport(importId, state = "ready", bookId = bookId, dest = dest.path)
       stage("ready")
@@ -241,9 +251,14 @@ class Library(private val context: Context, val db: Db) {
   }.getOrNull()
 
   private fun writeAtomic(target: File, bytes: ByteArray): Boolean = runCatching {
-    val part = File(target.path + ".part")
-    part.outputStream().use { it.write(bytes); it.fd.sync() }
-    part.renameTo(target)
+    // A unique part name: two imports of the same file write the same cover at once
+    val part = File(target.path + "." + UUID.randomUUID().toString().take(8) + ".part")
+    try {
+      part.outputStream().use { it.write(bytes); it.fd.sync() }
+      part.renameTo(target)
+    } finally {
+      part.delete() // no-op after a successful rename
+    }
   }.getOrDefault(false)
 
   /** A duplicate whose managed file went missing gets the new copy (pipeline repairDuplicatePath). */
@@ -325,6 +340,9 @@ class Library(private val context: Context, val db: Db) {
     runCatching { db.failUnfinishedImports() }
     val dayAgo = System.currentTimeMillis() - 24 * 3600 * 1000L
     tmpDir.listFiles()?.filter { it.isFile && it.lastModified() < dayAgo }?.forEach { it.delete() }
+    // A restore cut short leaves its staging folder (a copy of a backup file the user still has).
+    // previous-* folders are left alone: after a crash mid-replace they may hold the only copy of the old library.
+    tmpDir.listFiles()?.filter { it.isDirectory && it.name.startsWith("restore-") && it.lastModified() < dayAgo }?.forEach { it.deleteRecursively() }
     runCatching { db.pruneOperationalData() }
     // Orphan sweep: managed copies no row points at, only once they are a day old.
     val known = db.allBookPaths()

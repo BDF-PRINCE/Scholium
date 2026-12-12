@@ -285,7 +285,8 @@ private fun resolveRel(base: String, hrefIn: String?): String? {
     when (p) {
       "", "." -> {}
       ".." -> if (parts.isNotEmpty()) parts.removeAt(parts.size - 1)
-      else -> parts += java.net.URLDecoder.decode(p.replace("+", "%2B"), "UTF-8")
+      // A stray % (e.g. "100%.jpg") is not an escape: keep the part as written instead of failing the whole book
+      else -> parts += runCatching { java.net.URLDecoder.decode(p.replace("+", "%2B"), "UTF-8") }.getOrDefault(p)
     }
   }
   return parts.joinToString("/")

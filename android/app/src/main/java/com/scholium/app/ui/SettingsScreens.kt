@@ -251,7 +251,7 @@ fun SettingsScreen() {
         }
       },
     )
-    "defaults" -> ConfirmDialog("Reset to Defaults", "Theme, accent, interface size, reader font and and text sizes go back to their defaults. Your library is not touched.",
+    "defaults" -> ConfirmDialog("Reset to Defaults", "Theme, accent, interface size, reader font and text sizes go back to their defaults. Your library is not touched.",
       "Reset", onConfirm = { app.state.resetSettings(); customAccent = "#0063B1" }, onDismiss = { dialog = null })
   }
 }

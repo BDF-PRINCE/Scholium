@@ -34,7 +34,7 @@ The release build is signed with the debug key so that it installs. Set up a rea
 EPUB and the text formats (TXT, Markdown, HTML, DOCX, FB2, MOBI/AZW3, HWP) render in a WebView. It loads `app/src/main/assets/reader/`:
 
 - `reader.html`, `reader.css` and `reader.js` are the reading page. `reader.js` is a port of the desktop reader code.
-- `epub.min.js`, `jszip.min.js`, `mammoth.browser.min.js` and `purify.min.js` are copies of `src/renderer/vendor/`. See `VERSIONS.json` there.
+- `epub.min.js`, `jszip.min.js`, `mammoth.browser.min.js` and `purify.min.js` are copies of `src/renderer/vendor/`. See `VERSIONS.json` there, and `PATCHES.md` for the local changes they carry.
 - `fonts/` is a copy of `assets/fonts/`.
 - `safe-html.js` is generated from the desktop sanitizer, so book HTML is cleaned by the same rules. After changing `src/renderer/safe-html.js`, regenerate it from the repository root:
 

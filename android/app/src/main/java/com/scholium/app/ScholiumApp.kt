@@ -14,6 +14,7 @@ import com.scholium.app.data.Db
 import com.scholium.app.importer.Library
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.io.File
@@ -38,6 +39,8 @@ class AppState(private val app: ScholiumApp) {
     private set
   var toast by mutableStateOf<ToastMsg?>(null)
   private val main = Handler(Looper.getMainLooper())
+  @OptIn(ExperimentalCoroutinesApi::class)
+  private val settingsWriter = Dispatchers.IO.limitedParallelism(1)
 
   fun reloadSettings() {
     val all = app.db.getAllSettings()
@@ -55,7 +58,8 @@ class AppState(private val app: ScholiumApp) {
     val allowed = key in SETTING_DEFAULTS || key == "supportPopupDismissed" || READER_SIZE_KEY.matches(key)
     if (!allowed || rawValue.length > 2048 || '\u0000' in rawValue) return
     main.post { settings[key] = rawValue }
-    app.io.launch { app.db.setSetting(key, rawValue) }
+    // One writer, in call order: a dragged slider must not leave an older value as the stored one
+    app.io.launch(settingsWriter) { app.db.setSetting(key, rawValue) }
   }
 
   fun resetSettings() {

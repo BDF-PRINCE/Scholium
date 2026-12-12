@@ -62,9 +62,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -127,6 +124,8 @@ private val TABS = listOf(
   Tab("continue", "Continue", Icons.Default.PlayArrow),
   Tab("notes", "Notes", ScholiumIcons.Notes),
 )
+
+private val BAR_TABS = TABS.map { BarTab(it.label, it.icon) }
 
 private fun tabIndex(page: String) = TABS.indexOfFirst { it.page == page }
 
@@ -254,7 +253,8 @@ private fun ShellContent() {
   }
 
   val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { runImport(it, false) }
-  LaunchedEffect(PendingImports.uris.size) {
+  // Keyed on the import finishing too: files opened while one ran wait here, not until the next file arrives
+  LaunchedEffect(PendingImports.uris.size, importing == null) {
     if (PendingImports.uris.isNotEmpty() && importing == null) {
       val list = PendingImports.uris.toList()
       PendingImports.uris.clear()
@@ -391,20 +391,11 @@ private fun Library(
         )
       },
       bottomBar = {
-        NavigationBar(containerColor = p.bgSecondary) {
-          TABS.forEach { tab ->
-            NavigationBarItem(
-              selected = route.page == tab.page || (tab.page == "shelfs" && route.page == "shelf"),
-              onClick = { if (route.page != tab.page) go(Route(tab.page), true) },
-              icon = { Icon(tab.icon, contentDescription = null) },
-              label = { Text(tab.label, fontSize = 11.sp, maxLines = 1) },
-              colors = NavigationBarItemDefaults.colors(
-                selectedIconColor = p.accent, selectedTextColor = p.accent, indicatorColor = p.accent.copy(alpha = 0.16f),
-                unselectedIconColor = p.textSecondary, unselectedTextColor = p.textSecondary,
-              ),
-            )
-          }
-        }
+        SlidingTabBar(
+          tabs = BAR_TABS,
+          selected = tabIndex(if (route.page == "shelf") "shelfs" else route.page),
+          onSelect = { i -> val page = TABS[i].page; if (route.page != page) go(Route(page), true) },
+        )
       },
     ) { pad ->
       AnimatedContent(
